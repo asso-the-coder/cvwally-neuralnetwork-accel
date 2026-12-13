@@ -5,7 +5,7 @@ For each ELF: both runs must succeed, report PASS and no FAIL, and every measure
 (`microbench,<region>,<n>,<instret>` and `counters,<region>,instret=N,cycles=M` lines) must retire the same number of instructions on both.
 Wally builds do not wait for the host to clear tohost, so Spike's console is decoded from its
 commit log (HTIF putchar stores to tohost) instead of its stdout.
-Prints one CSV row per region: elf,region,spike_instret,rtl_instret,rtl_cycles,cpi.
+Prints one CSV row per region: elf,region,n,spike_instret,rtl_instret,rtl_cycles,cpi.
 """
 import argparse
 import csv
@@ -39,8 +39,9 @@ def spike_console(elf, spike_args, workdir):
 
 
 def regions(console):
-    found = {m[0]: int(m[2]) for m in REGION.findall(console)}
-    found.update({f'counters_{m[0]}': int(m[1]) for m in COUNTERS.findall(console)})
+    """Measured regions as {name: (n, instret)}."""
+    found = {m[0]: (int(m[1]), int(m[2])) for m in REGION.findall(console)}
+    found.update({f'counters_{m[0]}': (0, int(m[1])) for m in COUNTERS.findall(console)})
     return found
 
 
@@ -48,6 +49,30 @@ def cycle_counts(rtl_console):
     found = {m[0]: int(m[2]) for m in CYCLES.findall(rtl_console)}
     found.update({f'counters_{m[0]}': int(m[2]) for m in COUNTERS.findall(rtl_console)})
     return found
+
+
+def compare_elf(elf, spike_args, workdir, require_regions=False):
+    """Run one ELF on both simulators. Returns (good, rows, rtl_log); rows are per measured region."""
+    spike_rc, spike = spike_console(elf, spike_args, workdir)
+    rtl_run = subprocess.run([str(ROOT / 'scripts/run_rtl.sh'), elf], capture_output=True, text=True)
+    rtl = rtl_run.stdout + rtl_run.stderr
+    # run_rtl.sh is nonzero when the test reports failure through tohost or hangs.
+    good = (spike_rc == 0 and rtl_run.returncode == 0 and 'PASS' in spike and 'PASS' in rtl
+            and 'FAIL' not in spike)
+    spike_regions, rtl_regions, cycles = regions(spike), regions(rtl), cycle_counts(rtl)
+    if spike_regions.keys() != rtl_regions.keys() or (require_regions and not spike_regions):
+        good = False
+    rows = []
+    for region, (n, instret) in spike_regions.items():
+        rtl_instret = rtl_regions.get(region, (None, None))[1]
+        if rtl_instret != instret:
+            good = False
+        c = cycles.get(region)
+        rows.append(dict(elf=Path(elf).as_posix(), region=region, n=n, spike_instret=instret,
+                         rtl_instret=rtl_instret, rtl_cycles=c,
+                         cpi=f'{c / rtl_instret:.4f}' if c and rtl_instret else ''))
+    print(f'{"PASS" if good else "FAIL"}: {elf} spike_rc={spike_rc} rtl_rc={rtl_run.returncode}', flush=True)
+    return good, rows, rtl
 
 
 def main():
@@ -62,33 +87,18 @@ def main():
     rows, ok = [], True
     with tempfile.TemporaryDirectory() as workdir:
         for elf in args.elfs:
-            spike_rc, spike = spike_console(elf, args.spike_args.split(), workdir)
-            rtl_run = subprocess.run([str(ROOT / 'scripts/run_rtl.sh'), elf],
-                                     capture_output=True, text=True)
-            rtl = rtl_run.stdout + rtl_run.stderr
-            # run_rtl.sh is nonzero when the test reports failure through tohost or hangs.
-            good = (spike_rc == 0 and rtl_run.returncode == 0 and 'PASS' in spike and 'PASS' in rtl
-                    and 'FAIL' not in spike)
-            spike_regions, rtl_regions, cycles = regions(spike), regions(rtl), cycle_counts(rtl)
-            if spike_regions.keys() != rtl_regions.keys() or (args.require_regions and not spike_regions):
-                good = False
-            for region, instret in spike_regions.items():
-                rtl_instret = rtl_regions.get(region)
-                if rtl_instret != instret:
-                    good = False
-                c = cycles.get(region)
-                rows.append([Path(elf).as_posix(), region, instret, rtl_instret, c,
-                             f'{c / rtl_instret:.4f}' if c and rtl_instret else ''])
-            print(f'{"PASS" if good else "FAIL"}: {elf} spike_rc={spike_rc} rtl_rc={rtl_run.returncode}',
-                  flush=True)
+            good, elf_rows, _ = compare_elf(elf, args.spike_args.split(), workdir, args.require_regions)
+            rows += elf_rows
             ok &= good
-    writer = csv.writer(sys.stdout)
-    header = ['elf', 'region', 'spike_instret', 'rtl_instret', 'rtl_cycles', 'cpi']
-    writer.writerow(header)
+    header = ['elf', 'region', 'n', 'spike_instret', 'rtl_instret', 'rtl_cycles', 'cpi']
+    writer = csv.DictWriter(sys.stdout, fieldnames=header)
+    writer.writeheader()
     writer.writerows(rows)
     if args.csv:
         with args.csv.open('w', newline='') as out:
-            csv.writer(out).writerows([header, *rows])
+            writer = csv.DictWriter(out, fieldnames=header)
+            writer.writeheader()
+            writer.writerows(rows)
     return 0 if ok else 1
 
 

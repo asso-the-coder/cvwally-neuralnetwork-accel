@@ -51,3 +51,10 @@ fi
 python3 scripts/microbench.py
 python3 scripts/compare_configs.py
 cat results/configs.md
+# CV-Wally RTL kernel benchmark (cycles, CPI, speedup). Optional: needs scripts/setup_wally.sh.
+source scripts/env.sh
+if [[ -x "$TOOLS_DIR/verilator/bin/verilator" && -f "$WALLY/config/rv64imc_xqmac/config.vh" ]]; then
+    python3 scripts/rtl_bench.py
+else
+    echo 'SKIP: RTL benchmark (run scripts/setup_wally.sh to install CV-Wally and Verilator)'
+fi

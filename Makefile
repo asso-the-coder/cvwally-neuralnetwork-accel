@@ -115,6 +115,16 @@ $(BUILD)/kernel_tests.elf: $(BUILD)/tests/kernels.o $(KERNEL_OBJECTS) $(BUILD)/a
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(filter %.o %.a,$^) -Wl,-Map,$(@:.elf=.map) -lm -o $@
 -include $(BUILD)/tests/kernels.d
 
+# Kernel benchmark: a slice of a real 1x1 conv layer (build/kernel_bench/layer.h), timed on Spike and RTL.
+.PHONY: kernel-bench
+kernel-bench: $(BUILD)/kernel_bench.elf
+build/kernel_bench/layer.h: scripts/extract_layer.py scripts/rqnt_golden.py build/model/efficientnet-lite0-int8.tflite build/model/input_0.npy
+	python3 scripts/extract_layer.py --output $@
+$(BUILD)/tests/kernel_bench.o: build/kernel_bench/layer.h
+$(BUILD)/kernel_bench.elf: $(BUILD)/tests/kernel_bench.o $(KERNEL_OBJECTS) $(BUILD)/app/debug_log.o $(BUILD)/runtime/cxx_support.o $(BUILD)/runtime/crt0.o $(BUILD)/runtime/htif.o $(BUILD)/runtime/syscalls.o $(BUILD)/libtflm.a $(LINK_SCRIPT)
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(filter %.o %.a,$^) -Wl,-Map,$(@:.elf=.map) -lm -o $@
+-include $(BUILD)/tests/kernel_bench.d
+
 .PHONY: config-spike-args xqmac-tests microbench
 config-spike-args:
 	@printf '%s\n' '$(CONFIG_SPIKE_ARGS)'
