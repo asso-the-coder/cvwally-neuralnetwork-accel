@@ -2,7 +2,7 @@
 """Run the same Wally-target ELF on Spike and on the CV-Wally RTL and check they agree.
 
 For each ELF: both runs must succeed, report PASS and no FAIL, and every measured region
-(`microbench,<region>,<n>,<instret>` lines, if the program has any) must retire the same number of instructions on both.
+(`microbench,<region>,<n>,<instret>` and `counters,<region>,instret=N,cycles=M` lines) must retire the same number of instructions on both.
 Wally builds do not wait for the host to clear tohost, so Spike's console is decoded from its
 commit log (HTIF putchar stores to tohost) instead of its stdout.
 Prints one CSV row per region: elf,region,spike_instret,rtl_instret,rtl_cycles,cpi.
@@ -18,6 +18,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 REGION = re.compile(r'^microbench,(\w+),(\d+),(\d+)$', re.M)
 CYCLES = re.compile(r'^cycles,(\w+),(\d+),(\d+)$', re.M)
+# counters.c reports its loop as counters,<region>,instret=N,cycles=M.
+COUNTERS = re.compile(r'^counters,(\w+),instret=(\d+),cycles=(\d+)$', re.M)
 
 
 def spike_console(elf, spike_args, workdir):
@@ -36,11 +38,25 @@ def spike_console(elf, spike_args, workdir):
     return run.returncode, ''.join(chars)
 
 
+def regions(console):
+    found = {m[0]: int(m[2]) for m in REGION.findall(console)}
+    found.update({f'counters_{m[0]}': int(m[1]) for m in COUNTERS.findall(console)})
+    return found
+
+
+def cycle_counts(rtl_console):
+    found = {m[0]: int(m[2]) for m in CYCLES.findall(rtl_console)}
+    found.update({f'counters_{m[0]}': int(m[2]) for m in COUNTERS.findall(rtl_console)})
+    return found
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--spike-args', default='--isa=rv64imc_zicntr',
                         help='Spike arguments (add the extension library for X configs)')
     parser.add_argument('--csv', type=Path, help='also write the rows to this CSV file')
+    parser.add_argument('--require-regions', action='store_true',
+                        help='fail an ELF that reports no measured region')
     parser.add_argument('elfs', nargs='+')
     args = parser.parse_args()
     rows, ok = [], True
@@ -53,10 +69,8 @@ def main():
             # run_rtl.sh is nonzero when the test reports failure through tohost or hangs.
             good = (spike_rc == 0 and rtl_run.returncode == 0 and 'PASS' in spike and 'PASS' in rtl
                     and 'FAIL' not in spike)
-            spike_regions = {m[0]: int(m[2]) for m in REGION.findall(spike)}
-            rtl_regions = {m[0]: int(m[2]) for m in REGION.findall(rtl)}
-            cycles = {m[0]: int(m[2]) for m in CYCLES.findall(rtl)}
-            if spike_regions.keys() != rtl_regions.keys():
+            spike_regions, rtl_regions, cycles = regions(spike), regions(rtl), cycle_counts(rtl)
+            if spike_regions.keys() != rtl_regions.keys() or (args.require_regions and not spike_regions):
                 good = False
             for region, instret in spike_regions.items():
                 rtl_instret = rtl_regions.get(region)

@@ -29,9 +29,13 @@ checkout_pin() {
     git -C "$directory" checkout --detach "$pin"
     git -C "$directory" reset --hard "$pin"
 }
-# Remove files a previous run's patch added, so the patch re-applies cleanly. Only src/: the generated
-# configs and Verilator build directories elsewhere are kept so an unchanged simulator is reused.
-clean_patched() { git -C "$1" clean -fdq -- src; }
+# Remove the files our patch adds (listed as new files in it), so it re-applies cleanly after the reset.
+# Nothing else is touched: other untracked files, generated configs and Verilator builds are kept.
+clean_patched() { # <checkout> <patch>
+    local file
+    awk '/^diff --git /{f = $4; sub(/^b\//, "", f)} /^new file mode/{print f}' "$2" |
+        while read -r file; do rm -f -- "$1/$file"; done
+}
 if ! match_stamp "$TOOLS_DIR/.verilator-stamp" "$VERILATOR_COMMIT" ||
     [[ ! -x "$TOOLS_DIR/verilator/bin/verilator" ]]; then
     checkout_pin "$TOOLS_DIR/src/verilator" https://github.com/verilator/verilator.git "$VERILATOR_COMMIT"
@@ -48,7 +52,7 @@ if ! match_stamp "$TOOLS_DIR/.verilator-stamp" "$VERILATOR_COMMIT" ||
     printf 'Verilator build/install: %s seconds\n' "$((SECONDS-start))"
 fi
 checkout_pin "$WALLY" https://github.com/openhwgroup/cvw.git "$CVW_COMMIT"
-clean_patched "$WALLY"
+clean_patched "$WALLY" "$SCRIPT_DIR/../src/rtl/cvw.patch"
 config_dir="$WALLY/config/rv64imc_xqmac"
 mkdir -p "$config_dir"
 # Preserve mtime on an unchanged config so wsim can reuse the simulator.

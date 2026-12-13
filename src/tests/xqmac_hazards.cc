@@ -55,10 +55,23 @@ int main() {
   Check("mulh after rqnt", t, static_cast<int64_t>((__int128)int64_t{-987654321987} *
                                                    int64_t{123456789123} >> 64));
 
-  // rqnt whose accumulator comes from the qmac8 just before it, then a dependent qmac8 input.
+  // rqnt whose accumulator comes from the qmac8 just before it.
   __asm__ volatile(".insn r 0x0B, 0, 0, %0, %1, %2\n\t.insn r 0x0B, 1, 0, %0, %0, %3"
                    : "=&r"(r) : "r"(a), "r"(b), "r"(params));
   Check("qmac8->rqnt", r, cvw_rqnt_c(cvw_qmac8_c(a, b), params));
+
+  // qmac8 whose operand is the rqnt result just before it (MDU result forwarded into the ALU path).
+  __asm__ volatile(".insn r 0x0B, 1, 0, %0, %1, %2\n\t.insn r 0x0B, 0, 0, %0, %0, %3"
+                   : "=&r"(r) : "r"(int64_t{-1234567}), "r"(params), "r"(b));
+  Check("rqnt->qmac8", r, cvw_qmac8_c(static_cast<uint64_t>(cvw_rqnt_c(-1234567, params)), b));
+
+  // rqnt in the shadow of a taken branch is squashed: its destination keeps the old value, and the
+  // multiplier result that follows is not corrupted by it.
+  r = 77;
+  __asm__ volatile("beq zero, zero, 1f\n\t.insn r 0x0B, 1, 0, %0, %2, %3\n1:\n\tmul %1, %4, %4"
+                   : "+r"(r), "=&r"(s) : "r"(int64_t{2000000000}), "r"(params), "r"(int64_t{-3}));
+  Check("squashed rqnt", r, 77);
+  Check("mul after squashed rqnt", s, 9);
 
   // rqnt -> rqnt dependency through rs1.
   __asm__ volatile(".insn r 0x0B, 1, 0, %0, %1, %2\n\t.insn r 0x0B, 1, 0, %0, %0, %2"
@@ -66,6 +79,6 @@ int main() {
   Check("rqnt->rqnt", r, cvw_rqnt_c(cvw_rqnt_c(2000000000, params), params));
 
   if (failures) return 1;
-  std::printf("PASS: xqmac hazards (9 checks)\n");
+  std::printf("PASS: xqmac hazards (12 checks)\n");
   return 0;
 }

@@ -143,17 +143,29 @@ if [[ -x "$TOOLS_DIR/verilator/bin/verilator" && -f "$WALLY/config/rv64imc_xqmac
         make CONFIG=b0 TARGET=wally microbench counters; then
         # Same ELF on Spike and RTL: PASS on both and identical retired instructions per measured region.
         if python3 scripts/compare_spike_rtl.py --spike-args "--isa=rv64imc_zicntr ${x2_spike_args/--isa=rv64imc /}" \
-                build/x2/wally/xqmac_tests.elf build/x2/wally/rqnt_tests.elf build/x2/wally/xqmac_hazards.elf \
-                build/x2/wally/microbench.elf; then
+                build/x2/wally/xqmac_tests.elf build/x2/wally/rqnt_tests.elf build/x2/wally/xqmac_hazards.elf &&
+            python3 scripts/compare_spike_rtl.py --require-regions \
+                --spike-args "--isa=rv64imc_zicntr ${x2_spike_args/--isa=rv64imc /}" build/x2/wally/microbench.elf; then
             pass 'RTL: qmac8/rqnt vectors, hazards, microbench (Spike = RTL instret)'
         else
             fail 'RTL: qmac8/rqnt vectors, hazards, microbench'
         fi
-        if python3 scripts/compare_spike_rtl.py build/b0/wally/microbench.elf build/b0/wally/baremetal/counters.elf; then
+        if python3 scripts/compare_spike_rtl.py --require-regions build/b0/wally/microbench.elf \
+                build/b0/wally/baremetal/counters.elf; then
             pass 'RTL: scalar baseline (Spike = RTL instret)'
         else
             fail 'RTL: scalar baseline'
         fi
+        # Verilator lint: the custom config, its base, and a stock config (defaults must stay intact).
+        for lint_cfg in rv64imc_xqmac rv64imc_base rv64gc; do
+            if python3 -c 'import sys; from pathlib import Path; from importlib.machinery import SourceFileLoader
+lint = SourceFileLoader("lint_wally", sys.argv[1]).load_module()
+sys.exit(0 if lint.lint_config(Path(sys.argv[2]), sys.argv[3]) else 1)' "$WALLY/bin/lint-wally" "$WALLY" "$lint_cfg"; then
+                pass "RTL: Verilator lint ($lint_cfg)"
+            else
+                fail "RTL: Verilator lint ($lint_cfg)"
+            fi
+        done
         # Reserved custom-0 encodings trap; without Xqmac (rv64imc_base) qmac8 and rqnt trap.
         rtl_traps() { # <config> <elf>
             local log status=0
