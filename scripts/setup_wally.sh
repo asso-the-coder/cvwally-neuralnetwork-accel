@@ -59,12 +59,14 @@ mkdir -p "$config_dir"
 if ! cmp -s "$SCRIPT_DIR/../src/rtl/config/rv64imc_xqmac/config.vh" "$config_dir/config.vh"; then
     cp "$SCRIPT_DIR/../src/rtl/config/rv64imc_xqmac/config.vh" "$config_dir/config.vh"
 fi
-# rv64imc_base: the same core without the custom instructions (illegal-instruction tests, synthesis baseline).
+# rv64imc_base: the same core without the custom instructions or hardware loops (illegal-instruction tests, synthesis baseline).
 base_dir="$WALLY/config/rv64imc_base"
 mkdir -p "$base_dir"
 sed -e 's/^localparam logic XQMAC_SUPPORTED = 1;/localparam logic XQMAC_SUPPORTED = 0;/' \
+    -e 's/^localparam logic HWLOOP_SUPPORTED = 1;/localparam logic HWLOOP_SUPPORTED = 0;/' \
     "$config_dir/config.vh" > "$base_dir/config.vh.new"
 grep -q '^localparam logic XQMAC_SUPPORTED = 0;' "$base_dir/config.vh.new"
+grep -q '^localparam logic HWLOOP_SUPPORTED = 0;' "$base_dir/config.vh.new"
 if cmp -s "$base_dir/config.vh.new" "$base_dir/config.vh"; then rm "$base_dir/config.vh.new"
 else mv "$base_dir/config.vh.new" "$base_dir/config.vh"; fi
 if [[ -s "$SCRIPT_DIR/../src/rtl/cvw.patch" ]]; then

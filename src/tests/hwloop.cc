@@ -6,6 +6,7 @@
 // right after the loop.
 #include <cstdio>
 #include "src/kernels/xqmac.h"
+#include "src/runtime/instret.h"
 #ifndef CVW_HWLOOP
 #error "hwloop tests require CVW_HWLOOP (config x3)"
 #endif
@@ -145,6 +146,7 @@ int main() {
     va[i] = 0x9e3779b97f4a7c15ULL * (i + 1) ^ (i == 0 ? 0x8080808080808080ULL : 0);
     vb[i] = 0xc2b2ae3d27d4eb4fULL * (i + 7) ^ (i == 0 ? 0x807f807f807f807fULL : 0);
   }
+  const uint64_t i0 = read_instret();
   const uint64_t counts[] = {1, 2, 3, 7, 1000};
   for (uint64_t c : counts) {
     Body8(c);
@@ -158,10 +160,13 @@ int main() {
   for (uint64_t c : {1, 2, 3, 64}) Qmac8Kernel(c);
   CountFromLoad();
   CountFromAlu();
+  const uint64_t i1 = read_instret();
   if (failures) {
     std::printf("FAIL: hwloop %u of %u checks failed\n", failures, checks);
     return 1;
   }
+  // Region line so scripts/compare_spike_rtl.py checks Spike and RTL retire the same instructions.
+  std::printf("microbench,hwloop,%u,%lu\n", checks, static_cast<unsigned long>(i1 - i0));
   std::printf("PASS: hwloop directed=%u\n", checks);
   return 0;
 }

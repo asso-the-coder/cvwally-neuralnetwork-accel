@@ -39,7 +39,7 @@ def provenance(config):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--configs', nargs='+', default=['b1c', 'x1', 'x2'])
+    parser.add_argument('--configs', nargs='+', default=['b1c', 'x1', 'x2', 'x3'])
     args = parser.parse_args()
     kernel_rows, micro_rows = [], []
     with tempfile.TemporaryDirectory() as workdir:

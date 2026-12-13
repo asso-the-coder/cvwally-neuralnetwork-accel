@@ -226,9 +226,10 @@ localparam DIVCOPIES = 32'd4;
 localparam logic USE_SRAM = 0;
 localparam logic LATCH_BASED_REGISTERFILE = 0; // integer register file built from latches for smaller ASIC area, or flops for FPGAs
 
-// Xqmac custom instructions (qmac8, rqnt). The define tells parameter-defs.vh this config sets the flag;
-// stock configs leave it undefined and get XQMAC_SUPPORTED = 0.
+// Xqmac custom instructions (qmac8, rqnt) and Xhwlp hardware loops. The define tells parameter-defs.vh this config sets the flags;
+// stock configs leave it undefined and get XQMAC_SUPPORTED = HWLOOP_SUPPORTED = 0.
 `define CVW_XQMAC_PARAMS
 localparam logic XQMAC_SUPPORTED = 1;
+localparam logic HWLOOP_SUPPORTED = 1;  // Xhwlp lp.setup (requires BPRED_SUPPORTED = 0)
 
 `include "config-shared.vh"

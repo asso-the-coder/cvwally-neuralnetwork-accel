@@ -179,6 +179,14 @@ if [[ -x "$TOOLS_DIR/verilator/bin/verilator" && -f "$WALLY/config/rv64imc_xqmac
         else
             fail 'RTL: qmac8/rqnt vectors, hazards, microbench'
         fi
+        x3_spike_args=$(python3 scripts/configs.py --spike-args x3 | tr '\n' ' ')
+        if make CONFIG=x3 TARGET=wally hwloop-tests build/x3/wally/baremetal/lp_setup_{rd,funct3,odd,short}.elf &&
+            python3 scripts/compare_spike_rtl.py --require-regions \
+                --spike-args "--isa=rv64imc_zicntr ${x3_spike_args/--isa=rv64imc /}" build/x3/wally/hwloop_tests.elf; then
+            pass 'RTL: lp.setup hardware loop directed tests (Spike = RTL instret)'
+        else
+            fail 'RTL: lp.setup hardware loop directed tests'
+        fi
         if python3 scripts/compare_spike_rtl.py --require-regions build/b0/wally/microbench.elf \
                 build/b0/wally/baremetal/counters.elf; then
             pass 'RTL: scalar baseline (Spike = RTL instret)'
@@ -195,7 +203,7 @@ sys.exit(0 if lint.lint_config(Path(sys.argv[2]), sys.argv[3]) else 1)' "$WALLY/
                 fail "RTL: Verilator lint ($lint_cfg)"
             fi
         done
-        # Reserved custom-0 encodings trap; without Xqmac (rv64imc_base) qmac8 and rqnt trap.
+        # Reserved custom-0 and lp.setup encodings trap; on rv64imc_base qmac8, rqnt and lp.setup trap.
         rtl_traps() { # <config> <elf>
             local log status=0
             log=$(RTL_CONFIG=$1 scripts/run_rtl.sh "$2" 2>&1) || status=$?
@@ -203,7 +211,12 @@ sys.exit(0 if lint.lint_config(Path(sys.argv[2]), sys.argv[3]) else 1)' "$WALLY/
         }
         for case in rv64imc_xqmac:build/x2/wally/baremetal/custom0_funct3.elf \
                     rv64imc_xqmac:build/x2/wally/baremetal/custom0_funct7.elf \
-                    rv64imc_base:build/x2/wally/xqmac_tests.elf rv64imc_base:build/x2/wally/rqnt_tests.elf; do
+                    rv64imc_base:build/x2/wally/xqmac_tests.elf rv64imc_base:build/x2/wally/rqnt_tests.elf \
+                    rv64imc_xqmac:build/x3/wally/baremetal/lp_setup_rd.elf \
+                    rv64imc_xqmac:build/x3/wally/baremetal/lp_setup_funct3.elf \
+                    rv64imc_xqmac:build/x3/wally/baremetal/lp_setup_odd.elf \
+                    rv64imc_xqmac:build/x3/wally/baremetal/lp_setup_short.elf \
+                    rv64imc_base:build/x3/wally/hwloop_tests.elf; do
             if rtl_traps "${case%%:*}" "${case#*:}"; then
                 pass "RTL: illegal-instruction trap (${case%%:*}, $(basename "${case#*:}"))"
             else
