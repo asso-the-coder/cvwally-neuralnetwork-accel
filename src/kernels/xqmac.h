@@ -66,4 +66,48 @@ static inline int64_t cvw_rqnt(int64_t acc, uint64_t params) {
 #endif
 }
 #endif
+// Xhwlp: lp.setup t0, body_len (custom-1, I-type, funct3 = 000, rd = x0, rs1 = t0 = iteration count).
+// Use inside one asm block: CVW_LP_SETUP_T0(".Lb%=", ".Le%=") ".Lb%=:" body ".Le%=:". The body
+// length is the distance between the two labels; it is emitted as a raw word because .insn cannot
+// take a forward label difference, so the count register is fixed to t0 (x5). Wrap the block in
+// .option norelax so the length is final at assembly time.
+#define CVW_LP_SETUP_T0(begin, end) ".4byte 0x0002802b | ((" end " - " begin ") << 20)\n\t"
+
+#ifdef CVW_HWLOOP
+// Hardware-loop forms of the two hottest inner loops. Each is the compiled loop body without its
+// branch: the C loops they replace stay in the kernels under #ifndef CVW_HWLOOP. n must be >= 1.
+
+// 1x1 conv / FC: acc += qmac8(w[i], x[i]) over n 8-byte groups; advances w and x by 8n bytes.
+static inline int32_t cvw_qmac8_hwloop(int32_t acc, const int8_t** w, const int8_t** x, int n) {
+  register uint64_t count __asm__("t0") = (uint64_t)n;
+  const int8_t* pw = *w;
+  const int8_t* px = *x;
+  int64_t a = acc, t, u;
+  __asm__ volatile(".option push\n\t.option norelax\n\t" CVW_LP_SETUP_T0(".Lb%=", ".Le%=") ".Lb%=:\n\t"
+                   "ld %[t], 0(%[w])\n\tld %[u], 0(%[x])\n\t.insn r 0x0B, 0, 0, %[t], %[t], %[u]\n\t"
+                   "addw %[a], %[a], %[t]\n\taddi %[w], %[w], 8\n\taddi %[x], %[x], 8\n"
+                   ".Le%=:\n\t.option pop"
+                   : [a] "+r"(a), [w] "+r"(pw), [x] "+r"(px), [t] "=&r"(t), [u] "=&r"(u)
+                   : "r"(count) : "memory");
+  *w = pw;
+  *x = px;
+  return (int32_t)a;
+}
+
+// Depthwise taps along one filter row: acc += w[i*stride] * (x[i*stride] + offset) for i < n.
+static inline int32_t cvw_dw_taps_hwloop(int32_t acc, const int8_t* w, const int8_t* x, long stride,
+                                         int32_t offset, int n) {
+  register uint64_t count __asm__("t0") = (uint64_t)n;
+  int64_t a = acc, t, u;
+  __asm__ volatile(".option push\n\t.option norelax\n\t" CVW_LP_SETUP_T0(".Lb%=", ".Le%=") ".Lb%=:\n\t"
+                   "lb %[t], 0(%[x])\n\tlb %[u], 0(%[w])\n\taddw %[t], %[t], %[off]\n\t"
+                   "mulw %[t], %[t], %[u]\n\taddw %[a], %[a], %[t]\n\tadd %[x], %[x], %[s]\n\t"
+                   "add %[w], %[w], %[s]\n"
+                   ".Le%=:\n\t.option pop"
+                   : [a] "+r"(a), [w] "+r"(w), [x] "+r"(x), [t] "=&r"(t), [u] "=&r"(u)
+                   : [off] "r"(offset), [s] "r"(stride), "r"(count) : "memory");
+  return (int32_t)a;
+}
+#endif
+
 #endif

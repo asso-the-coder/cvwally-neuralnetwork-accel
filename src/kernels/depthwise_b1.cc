@@ -48,10 +48,14 @@ void Depthwise(const DepthwiseParams& p, const int32_t* mult, const int32_t* shi
             for (int fy = fy0; fy < fy1; ++fy) {
               const int8_t* x = row;
               const int8_t* wt = wr;
+#ifdef CVW_HWLOOP
+              acc = cvw_dw_taps_hwloop(acc, wt + ch, x + ch, c, p.input_offset, fx1 - fx0);
+#else
               for (int fx = fx0; fx < fx1; ++fx) {
                 acc += static_cast<int32_t>(wt[ch]) * (static_cast<int32_t>(x[ch]) + p.input_offset);
                 x += c; wt += c;
               }
+#endif
               if (fy + 1 < fy1) { row += w * c; wr += kw * c; }
             }
           }

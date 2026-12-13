@@ -289,12 +289,14 @@ def main():
                    profiler_overhead_fraction=(prof_result[1]-result[1])/result[1],
                    spike_histogram_wall_seconds=wall,
                    spike_profiled_wall_seconds=prof_wall)
-    if args.config == 'x2':
+    if args.config in ('x2', 'x3'):
         metrics.update(instret_setup=int(field(text, r'^instret_setup=(\d+)$')),
                        rqnt_layers=int(field(text, r'^rqnt_layers=(\d+) ')),
                        rqnt_scalar_layers=int(field(text, r' rqnt_scalar_layers=(\d+) ')),
                        rqnt_table_bytes=int(field(text, r' rqnt_table_bytes=(\d+)$')),
                        qmac8_count=customs['qmac8'], rqnt_count=customs['rqnt'])
+        if args.config == 'x3':
+            metrics['lp_setup_count'] = customs['lp.setup']
         eligible = [r for r in ops if r['type'] in ('DEPTHWISE_CONV_2D', 'FULLY_CONNECTED') or
                     (r['type'] == 'CONV_2D' and r['conv_kind'] == '1x1')]
         if metrics['rqnt_scalar_layers'] == 0 and customs['rqnt'] != sum(r['elements'] for r in eligible):

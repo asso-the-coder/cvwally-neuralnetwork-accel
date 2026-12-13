@@ -41,7 +41,7 @@ if [[ $status -gt 0 && $status -lt 124 ]] &&
 else
     fail "illegal_fp (exit $status)"
 fi
-for config in b1c x1 x2; do
+for config in b1c x1 x2 x3; do
     args_text=$(python3 scripts/configs.py --spike-args "$config")
     mapfile -t kernel_args <<< "$args_text"
     if make CONFIG="$config" kernel-tests &&
@@ -87,6 +87,35 @@ if [[ $status -gt 0 && $status -lt 124 ]] &&
 else
     fail "rqnt negative test (exit $status)"
 fi
+args_text=$(python3 scripts/configs.py --spike-args x3)
+mapfile -t x3_args <<< "$args_text"
+if make CONFIG=x3 hwloop-tests &&
+    timeout -k 2s 60s "$SPIKE" "${x3_args[@]}" build/x3/hwloop_tests.elf > build/x3/hwloop_tests.log 2>&1; then
+    cat build/x3/hwloop_tests.log
+    pass 'lp.setup hardware loop (directed)'
+else
+    cat build/x3/hwloop_tests.log 2>/dev/null || true
+    fail 'lp.setup hardware loop (directed)'
+fi
+# lp.setup must trap without Xhwlp (X2 Spike), and its reserved encodings must trap with it.
+hwloop_negative=("x2:build/x3/hwloop_tests.elf")
+for case in rd funct3 odd short; do
+    hwloop_negative+=("x3:build/x3/baremetal/lp_setup_$case.elf")
+done
+make CONFIG=x3 build/x3/baremetal/lp_setup_{rd,funct3,odd,short}.elf > /dev/null
+for entry in "${hwloop_negative[@]}"; do
+    config=${entry%%:*} elf=${entry#*:}
+    args_text=$(python3 scripts/configs.py --spike-args "$config")
+    mapfile -t neg_args <<< "$args_text"
+    status=0
+    log=$(timeout -k 2s 30s "$SPIKE" "${neg_args[@]}" "$elf" 2>&1) || status=$?
+    if [[ $status -gt 0 && $status -lt 124 ]] &&
+        grep -Eq '^trap: mcause=0x0*2 mepc=0x[0-9a-f]+ mtval=0x[0-9a-f]+$' <<< "$log"; then
+        pass "lp.setup illegal: $(basename "$elf") on $config"
+    else
+        fail "lp.setup negative test $(basename "$elf") on $config (exit $status)"
+    fi
+done
 elfs=(build/x2/kernel_tests.elf build/x2/rqnt_tests.elf build/b0/baremetal/hello.elf build/b1c/kernel_tests.elf build/x1/kernel_tests.elf build/x1/xqmac_tests.elf)
 for config in "${configs[@]}"; do
     elfs+=(build/"$config"/model_{0,1,2}.elf build/"$config"/model_prof_0.elf)
@@ -126,7 +155,7 @@ else
 fi
 for config in "${configs[@]}"; do
     model_args=()
-    if [[ $config == x1 || $config == x2 ]]; then model_args+=(--all); fi
+    if [[ $config == x* ]]; then model_args+=(--all); fi
     if python3 scripts/check_model.py --config "$config" "${model_args[@]}" --output "build/$config/test_results.csv"; then
         pass "$config full model (real image, bit-exact BUILTIN_REF)"
     else

@@ -39,6 +39,8 @@ def custom_name(raw):
             return 'qmac8'
         if opcode == 0x0000100b:
             return 'rqnt'
+        if int(raw, 16) & 0x00007fff == 0x0000002b:  # custom-1, funct3 = 000, rd = x0
+            return 'lp.setup'
     return None
 
 
@@ -88,8 +90,8 @@ def self_test():
     for opcode in (0x0b, 0x2b, 0x5b, 0x7b):
         if classify(f'{opcode:08x}', '.4byte') != 'custom':
             raise ValueError('Custom opcode mismatch')
-    if custom_name('00b5100b') != 'rqnt' or custom_name('00b5000b') != 'qmac8' or custom_name('0200100b') is not None:
-        raise ValueError('Xqmac funct3/funct7 mismatch')
+    if custom_name('00b5100b') != 'rqnt' or custom_name('00b5000b') != 'qmac8' or custom_name('0200100b') is not None or custom_name('0102802b') != 'lp.setup' or custom_name('0102902b') is not None:
+        raise ValueError('Xqmac/Xhwlp funct3/funct7 mismatch')
     if histogram('PC Histogram size:2\n1000 1\n1004 2\n') != {4096: 1, 4100: 2}:
         raise ValueError('Histogram parser mismatch')
     print('PASS: instruction classifier, widths, custom opcodes, histogram parser')

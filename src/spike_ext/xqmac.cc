@@ -75,3 +75,39 @@ class Xqmac : public extension_t {
 };
 }
 REGISTER_EXTENSION(xqmac, []() { return new Xqmac; })
+
+// Xhwlp: lp.setup rs1, body_len (custom-1, I-type, funct3 = 000, rd = x0; docs/isa_xqmac.md).
+// The loop itself is applied by the Spike core patch (src/spike_ext/spike_hwloop.patch).
+namespace {
+constexpr reg_t lp_setup_match = 0x0000002b;
+constexpr reg_t lp_setup_mask = 0x0000707f;
+
+reg_t LpSetup(processor_t* p, insn_t insn, reg_t pc) {
+  const reg_t body = insn.i_imm() & 0xfff;  // unsigned 12-bit byte count
+  if (insn.rd() != 0 || (body & 1) || body < 8) throw trap_illegal_instruction(insn.bits());
+  auto& state = *p->get_state();
+  state.hwlp_start = pc + 4;
+  state.hwlp_end = pc + 4 + body;
+  state.hwlp_count = state.XPR[insn.rs1()];
+  state.hwlp_active = true;
+  return pc + 4;
+}
+
+struct ImmArg : arg_t {
+  std::string to_string(insn_t insn) const override { return std::to_string(insn.i_imm() & 0xfff); }
+} body_len;
+
+class Xhwlp : public extension_t {
+ public:
+  const char* name() const override { return "xhwlp"; }
+  std::vector<insn_desc_t> get_instructions(const processor_t&) override {
+    return {{lp_setup_match, lp_setup_mask, LpSetup, LpSetup, LpSetup, LpSetup, LpSetup, LpSetup,
+             LpSetup, LpSetup}};
+  }
+  std::vector<disasm_insn_t*> get_disasms(const processor_t*) override {
+    return {new disasm_insn_t("lp.setup", lp_setup_match, lp_setup_mask, {&rs1, &body_len})};
+  }
+};
+}
+REGISTER_EXTENSION(xhwlp, []() { return new Xhwlp; })
+

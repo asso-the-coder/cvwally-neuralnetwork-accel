@@ -90,3 +90,42 @@ rd = sign_extend_64(y)
 
 C wrapper: `int64_t cvw_rqnt(int64_t acc, uint64_t params)` (`.insn r 0x0B, 1, 0, rd, rs1, rs2`) plus a pure-C
 fallback built from the same TFLM functions.
+
+## lp.setup: hardware loop (Xhwlp)
+
+```
+lp.setup rs1, body_len        # custom-1 (opcode 0101011), I-type, funct3 = 000, rd = x0
+```
+
+| imm[11:0] | rs1 | funct3 | rd | opcode |
+|---|---|---|---|---|
+| body length in bytes (unsigned) | iteration count | 000 | 00000 | 0101011 |
+
+The body is the code between `lp.setup` and `pc + 4 + body_len`. `lp.setup` sets loop state that is not
+visible to software:
+
+```
+LPSTART = pc + 4
+LPEND   = pc + 4 + imm
+LPCOUNT = rs1
+active  = 1
+```
+
+While the loop is active, the instruction that ends at `LPEND` (its `pc + length == LPEND`) and falls through
+does not go to `LPEND`. If `LPCOUNT > 1`, the next pc is `LPSTART` and `LPCOUNT` decrements. Otherwise the
+loop becomes inactive and execution continues at `LPEND`. The body therefore runs `rs1` times, with no
+counter update and no branch per iteration.
+
+- One loop level. A new `lp.setup` replaces the loop state.
+- Illegal-instruction trap: `rd != x0`, `funct3 != 000`, or `imm` odd or `< 8` (minimum body: two 4-byte or
+  four 2-byte instructions).
+- Reserved (unspecified behavior, not checked):
+  - `rs1 == 0`;
+  - a body that contains a branch, jump, `lp.setup`, CSR access, fence, `ecall` or `ebreak`;
+  - entering the body other than by falling through from `lp.setup`;
+  - a trap or interrupt inside the body. The runtime is bare-metal with interrupts off.
+- Compressed and 2-byte-aligned 4-byte instructions are allowed anywhere in the body.
+
+C usage: `CVW_LP_SETUP_T0(begin, end)` in `src/kernels/xqmac.h` emits `lp.setup t0, end - begin`. The
+assembler computes the body length from two labels around the body, inside one inline-asm block. Without
+Xhwlp (`CVW_HWLOOP` undefined), the same loop is plain C.

@@ -26,7 +26,7 @@ ifeq ($(TARGET),wally)
 CFLAGS += -DCVW_TARGET_WALLY
 endif
 RUNTIME = src/runtime/crt0.S src/runtime/htif.c src/runtime/syscalls.c
-PROGRAMS = hello exitcode illegal_fp custom0_funct3 custom0_funct7
+PROGRAMS = hello exitcode illegal_fp custom0_funct3 custom0_funct7 lp_setup_rd lp_setup_funct3 lp_setup_odd lp_setup_short
 ELFS = $(addprefix $(BUILD)/baremetal/,$(addsuffix .elf,$(PROGRAMS)))
 
 .PHONY: all run-hello clean counters
@@ -153,3 +153,8 @@ xqmac-hazards: $(BUILD)/xqmac_hazards.elf
 $(BUILD)/xqmac_hazards.elf: $(BUILD)/tests/xqmac_hazards.o $(BUILD)/runtime/crt0.o $(BUILD)/runtime/htif.o $(BUILD)/runtime/syscalls.o $(BUILD)/libtflm.a $(LINK_SCRIPT)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(filter %.o %.a,$^) -o $@
 -include $(BUILD)/tests/xqmac_hazards.d
+.PHONY: hwloop-tests
+hwloop-tests: $(BUILD)/hwloop_tests.elf
+$(BUILD)/hwloop_tests.elf: $(BUILD)/tests/hwloop.o $(BUILD)/runtime/crt0.o $(BUILD)/runtime/htif.o $(BUILD)/runtime/syscalls.o $(BUILD)/libtflm.a $(LINK_SCRIPT)
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(filter %.o %.a,$^) -o $@
+-include $(BUILD)/tests/hwloop.d

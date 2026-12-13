@@ -35,11 +35,18 @@ void FullyConnected(const FullyConnectedParams& p, const RuntimeShape&,
 #ifdef CVW_XQMAC
       int c = 0;
       if (packed) {
+#ifdef CVW_HWLOOP
+        if (depth >= 8) {
+          acc = cvw_qmac8_hwloop(acc, &wt, &x, depth / 8);
+          c = depth & ~7;
+        }
+#else
         for (; c + 8 <= depth; c += 8) {
           acc += cvw_qmac8(cvw_load8(wt), cvw_load8(x));
           wt += 8;
           x += 8;
         }
+#endif
       }
       for (; c < depth; ++c) acc += static_cast<int32_t>(*wt++) * *x++;
 #else

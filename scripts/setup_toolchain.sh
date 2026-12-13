@@ -50,7 +50,11 @@ if ! match_stamp "$TOOLS_DIR/.gcc-stamp" "$gcc_pin"; then
     mv "$staging" "$TOOLS_DIR/xpack-riscv-none-elf-gcc"
     printf '%s\n' "$gcc_pin" > "$TOOLS_DIR/.gcc-stamp"
 fi
-if ! match_stamp "$TOOLS_DIR/.spike-stamp" "$SPIKE_COMMIT"; then
+# Spike is built from the pinned commit plus our hardware-loop core patch (Xhwlp); both are in the stamp.
+spike_patch="$SCRIPT_DIR/../src/spike_ext/spike_hwloop.patch"
+spike_patch_hash=$(sha256sum "$spike_patch")
+spike_pin="$SPIKE_COMMIT ${spike_patch_hash%% *}"
+if ! match_stamp "$TOOLS_DIR/.spike-stamp" "$spike_pin"; then
     source_dir="$TOOLS_DIR/src/riscv-isa-sim"
     if [[ ! -d "$source_dir/.git" ]]; then
         git clone https://github.com/riscv-software-src/riscv-isa-sim.git "$source_dir"
@@ -59,6 +63,8 @@ if ! match_stamp "$TOOLS_DIR/.spike-stamp" "$SPIKE_COMMIT"; then
         git -C "$source_dir" fetch origin "$SPIKE_COMMIT"
     fi
     git -C "$source_dir" checkout --detach "$SPIKE_COMMIT"
+    git -C "$source_dir" reset --hard "$SPIKE_COMMIT"
+    git -C "$source_dir" apply "$spike_patch"
     build_dir="$TOOLS_DIR/src/spike-build"
     rm -rf "$build_dir"
     mkdir -p "$build_dir"
@@ -68,12 +74,12 @@ if ! match_stamp "$TOOLS_DIR/.spike-stamp" "$SPIKE_COMMIT"; then
         make -j"$(nproc)"
         make install
     )
-    printf '%s\n' "$SPIKE_COMMIT" > "$TOOLS_DIR/.spike-stamp"
+    printf '%s\n' "$spike_pin" > "$TOOLS_DIR/.spike-stamp"
 fi
 extension_source="$SCRIPT_DIR/../src/spike_ext/xqmac.cc"
 extension_hash=$(sha256sum "$extension_source")
 extension_hash=${extension_hash%% *}
-extension_pin="$SPIKE_COMMIT $extension_hash"
+extension_pin="$spike_pin $extension_hash"
 if ! match_stamp "$TOOLS_DIR/.xqmac-stamp" "$extension_pin" ||
     [[ ! -f "$TOOLS_DIR/spike/lib/libxqmac.so" ]]; then
     mkdir -p "$TOOLS_DIR/spike/lib"
