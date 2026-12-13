@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Parse the workstation synthesis reports (scripts/synth_run.sh) into results/synth*.csv and a plot.
+
+Input: the synth_reports_*.tar.gz from the workstation (or its unpacked directory). For every run
+(core x target frequency) it reads Design Compiler's qor.rep, area.rep and power.rep:
+  - timing: clock period, worst slack, critical-path length; Fmax estimate = 1000 / (period - slack)
+  - area: total cell area and the area of the added units (qmac8, rqntpost, hwloop) and the main blocks
+  - power: dynamic and leakage (DC estimate, no switching activity)
+Writes results/synth.csv (one row per run) and results/synth_summary.csv (one row per core):
+  area compared at the highest target frequency that every core meets (so no core is upsized to
+  chase timing), Fmax from each core's tightest run. A failed or incomplete run stops the script unless
+  --allow-partial is given.
+"""
+import argparse
+import csv
+import re
+import tarfile
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+RUN_DIR = re.compile(r'_syn_rv64imc_(?P<core>[a-z0-9]+)_orig_saed32psynnm_(?P<mhz>\d+)_MHz_')
+UNITS = {'qmac8': 'qmac8', 'rqntpost': 'rqntpost', 'hwloop': 'hwloop',
+         'ifu': 'ifu', 'ieu': 'ieu', 'mdu': 'mdu', 'lsu': 'lsu', 'priv': 'priv'}
+CORES = ['base', 'x2', 'x3']
+
+
+def number(pattern, text, required=True):
+    m = re.search(pattern, text, re.M)
+    if not m:
+        if required:
+            raise ValueError(f'missing {pattern!r}')
+        return None
+    return float(m.group(1))
+
+
+def clock_group(qor):
+    """The report_qor block of the 'clk' path group (the core clock)."""
+    blocks = re.split(r"^\s*Timing Path Group '", qor, flags=re.M)[1:]
+    for block in blocks:
+        if block.startswith("clk'"):
+            return block
+    raise ValueError("no Timing Path Group 'clk' in qor.rep")
+
+
+def unit_areas(area_rep):
+    """Absolute total area of each kept hierarchy cell, by its last path component."""
+    areas = {}
+    for line in area_rep.splitlines():
+        m = re.match(r'^(\S+)\s+([0-9]+\.?[0-9]*)\s+([0-9]+\.?[0-9]*)\s', line)
+        if not m:
+            continue
+        leaf = m.group(1).split('/')[-1]
+        if leaf in UNITS and leaf not in areas:  # the outermost instance with that name
+            areas[leaf] = float(m.group(2))
+    return areas
+
+
+def parse_run(run, manifest):
+    m = RUN_DIR.search(run.name)
+    reports = run / 'reports'
+    qor = (reports / 'qor.rep').read_text()
+    area = (reports / 'area.rep').read_text()
+    power_file = reports / 'power.rep'
+    power = power_file.read_text() if power_file.exists() else ''
+    clk = clock_group(qor)
+    period = number(r'Critical Path Clk Period:\s+(-?[0-9.]+)', clk)
+    slack = number(r'Critical Path Slack:\s+(-?[0-9.]+)', clk)
+    row = dict(core=m['core'], target_mhz=int(m['mhz']), period_ns=period, wns_ns=min(slack, 0.0),
+               slack_ns=slack, critical_path_ns=number(r'Critical Path Length:\s+(-?[0-9.]+)', clk),
+               met=slack >= 0, fmax_est_mhz=round(1000.0 / (period - slack), 1),
+               cell_area_um2=number(r'^\s*Total cell area:\s+([0-9.]+)', area),
+               combinational_area_um2=number(r'^\s*Combinational area:\s+([0-9.]+)', area),
+               noncombinational_area_um2=number(r'^\s*Noncombinational area:\s+([0-9.]+)', area),
+               dynamic_power_mw=number(r'Total Dynamic Power\s+=\s+([0-9.]+)\s*mW', power, False),
+               leakage_power_uw=number(r'Cell Leakage Power\s+=\s+([0-9.]+)\s*uW', power, False))
+    units = unit_areas(area)
+    for unit in UNITS:
+        row[f'{unit}_area_um2'] = units.get(unit, 0.0 if unit in ('qmac8', 'rqntpost', 'hwloop') else '')
+    row.update(run_dir=run.name, **manifest)
+    return row
+
+
+def summarize(rows):
+    common = [f for f in sorted({r['target_mhz'] for r in rows})
+              if all(any(r['core'] == c and r['target_mhz'] == f and r['met'] for r in rows) for c in CORES)]
+    if not common:
+        raise ValueError('no target frequency is met by every core; rerun with lower --freqs')
+    ref_mhz = common[-1]
+    summary, base = [], None
+    for core in CORES:
+        runs = [r for r in rows if r['core'] == core]
+        at_ref = next(r for r in runs if r['target_mhz'] == ref_mhz)
+        tightest = max(runs, key=lambda r: r['target_mhz'])
+        s = dict(core=core, area_ref_mhz=ref_mhz, cell_area_um2=at_ref['cell_area_um2'],
+                 qmac8_area_um2=at_ref['qmac8_area_um2'], rqntpost_area_um2=at_ref['rqntpost_area_um2'],
+                 hwloop_area_um2=at_ref['hwloop_area_um2'],
+                 max_met_mhz=max((r['target_mhz'] for r in runs if r['met']), default=''),
+                 fmax_est_mhz=tightest['fmax_est_mhz'], fmax_from_target_mhz=tightest['target_mhz'],
+                 critical_path_ns=tightest['critical_path_ns'],
+                 dynamic_power_mw_at_ref=at_ref['dynamic_power_mw'],
+                 leakage_power_uw_at_ref=at_ref['leakage_power_uw'])
+        if base is None:
+            base = s
+        s['area_vs_base_pct'] = round(100.0 * (s['cell_area_um2'] / base['cell_area_um2'] - 1), 2)
+        s['fmax_vs_base_pct'] = round(100.0 * (s['fmax_est_mhz'] / base['fmax_est_mhz'] - 1), 2)
+        summary.append(s)
+    return summary
+
+
+def write_csv(path, rows):
+    fields = list(dict.fromkeys(k for r in rows for k in r))
+    with path.open('w', newline='') as out:
+        writer = csv.DictWriter(out, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def plot(summary, out):
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    labels = {'base': 'Baseline', 'x2': '+ qmac8, rqnt', 'x3': '+ hw loops'}
+    fig, (left, right) = plt.subplots(1, 2, figsize=(9, 4), layout='constrained')
+    names = [labels[s['core']] for s in summary]
+    for ax, key, unit, title in [
+            (left, 'cell_area_um2', 'cell area (um$^2$)', f'Area at {summary[0]["area_ref_mhz"]} MHz'),
+            (right, 'fmax_est_mhz', 'MHz', 'Fmax estimate')]:
+        bars = ax.bar(names, [s[key] for s in summary], color='#4C72B0')
+        for bar, s in zip(bars, summary):
+            pct = s['area_vs_base_pct' if key == 'cell_area_um2' else 'fmax_vs_base_pct']
+            ax.annotate(f'{pct:+.1f}%' if s['core'] != 'base' else '', (bar.get_x() + bar.get_width() / 2,
+                        bar.get_height()), ha='center', va='bottom', fontsize=9)
+        ax.set_ylabel(unit)
+        ax.set_title(title)
+        ax.margins(y=0.15)
+    fig.suptitle('CV-Wally rv64imc cores, Design Compiler, SAED32 (RVT, TT)')
+    fig.savefig(out, dpi=150)
+    plt.close(fig)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('reports', type=Path, help='synth_reports_*.tar.gz or its unpacked directory')
+    parser.add_argument('--allow-partial', action='store_true', help='parse what exists despite failed runs')
+    parser.add_argument('--results', type=Path, default=ROOT / 'results')
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as tmp:
+        top = args.reports
+        if top.is_file():
+            with tarfile.open(top) as tar:
+                tar.extractall(tmp, filter='data')
+            top = Path(tmp)
+        manifest = dict(line.split('=', 1) for line in (top / 'MANIFEST').read_text().splitlines()
+                        if '=' in line)
+        manifest = {k: manifest[k] for k in ('repo_commit', 'repo_dirty', 'cvw_commit', 'cvw_patch_sha256')}
+        status = (top / 'logs/status.txt').read_text()
+        if 'FAIL' in status and not args.allow_partial:
+            raise SystemExit('workstation reported failed runs:\n' + status)
+        runs = sorted(p.parent for p in top.glob('cvw/synthDC/runs/*/reports') if RUN_DIR.search(p.parent.name))
+        rows = []
+        for run in runs:
+            try:
+                rows.append(parse_run(run, manifest))
+            except (OSError, ValueError) as e:
+                if not args.allow_partial:
+                    raise SystemExit(f'{run.name}: {e}')
+                print(f'skipped {run.name}: {e}')
+    if not rows:
+        raise SystemExit('no synthesis runs found')
+    rows.sort(key=lambda r: (CORES.index(r['core']), r['target_mhz']))
+    expected = {(c, f) for c in CORES for f in {r['target_mhz'] for r in rows}}
+    missing = expected - {(r['core'], r['target_mhz']) for r in rows}
+    if missing and not args.allow_partial:
+        raise SystemExit(f'missing runs: {sorted(missing)}')
+    summary = summarize(rows)
+    args.results.mkdir(parents=True, exist_ok=True)
+    (args.results / 'plots').mkdir(exist_ok=True)
+    write_csv(args.results / 'synth.csv', rows)
+    write_csv(args.results / 'synth_summary.csv', summary)
+    plot(summary, args.results / 'plots/synth_area_fmax.png')
+    for s in summary:
+        print(f"{s['core']:5} area@{s['area_ref_mhz']}MHz={s['cell_area_um2']:.0f}um2 ({s['area_vs_base_pct']:+.2f}%) "
+              f"fmax~{s['fmax_est_mhz']}MHz ({s['fmax_vs_base_pct']:+.2f}%) qmac8={s['qmac8_area_um2']} "
+              f"rqntpost={s['rqntpost_area_um2']} hwloop={s['hwloop_area_um2']}")
+
+
+if __name__ == '__main__':
+    main()
