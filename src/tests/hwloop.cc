@@ -3,7 +3,8 @@
 // counts 1, 2, 3 and large, the minimum 8-byte body, compressed instructions at the loop end, 4-byte
 // instructions at 2-byte-aligned addresses, multiply and load hazards inside the body, a count
 // produced by the instruction right before lp.setup, two loops back to back, and a dependent use
-// right after the loop.
+// right after the loop, a Fetch stall while the loop end is fetched, and an older trap that squashes
+// lp.setup.
 #include <cstdio>
 #include "src/kernels/xqmac.h"
 #include "src/runtime/instret.h"
@@ -101,6 +102,41 @@ void Qmac8Kernel(uint64_t count) {  // the 1x1 conv inner loop: ld, ld, qmac8, a
   Check("qmac8_kernel.pa", count, reinterpret_cast<uint64_t>(pa), reinterpret_cast<uint64_t>(va + count));
 }
 
+void StallAtEnd(uint64_t count) {  // the loop-end instruction waits in Fetch behind a stalled Decode
+  register uint64_t n asm("t0") = count;
+  uint64_t acc = 0, y = 0, t;
+  const uint64_t* p = va + 5;
+  // ld then a dependent add: the add stalls in Decode (load-use) while the loop end (addi) is in Fetch.
+  __asm__ volatile(LOOP W("ld %[t], 0(%[p])") W("add %[acc], %[acc], %[t]") W("addi %[y], %[y], 1") END
+                   : [acc] "+r"(acc), [y] "+r"(y), [t] "=&r"(t), "+r"(n) : [p] "r"(p) : "memory");
+  Check("stall_at_end_load.acc", count, acc, count * va[5]);
+  Check("stall_at_end_load.y", count, y, count);
+  // Same with the multiplier: the add waits for mul's result while the loop end is in Fetch.
+  register uint64_t m asm("t0") = count;
+  uint64_t acc2 = 0, y2 = 0, u;
+  const uint64_t k = 0x1234567;
+  __asm__ volatile(LOOP W("mul %[u], %[k], %[k]") W("add %[acc], %[acc], %[u]") W("addi %[y], %[y], 1") END
+                   : [acc] "+r"(acc2), [y] "+r"(y2), [u] "=&r"(u), "+r"(m) : [k] "r"(k));
+  Check("stall_at_end_mul.acc", count, acc2, count * (k * k));
+  Check("stall_at_end_mul.y", count, y2, count);
+}
+
+void TrapSquashesSetup() {  // an older trap squashes lp.setup in Execute: no loop state may survive
+  uint64_t x = 0;
+  // ecall traps while lp.setup is one stage behind it. The temporary handler resumes exactly at the
+  // would-be loop start, so the body runs once; if the squashed lp.setup had armed the loop (count 5),
+  // the body would run five times.
+  __asm__ volatile(".option push\n\t.option norelax\n\t.option norvc\n\t"
+                   "la t1, .Lr%=\n\tla t2, .Lh%=\n\tcsrrw t2, mtvec, t2\n\tli t0, 5\n\t"
+                   "ecall\n\t" CVW_LP_SETUP_T0(".Lr%=", ".Le%=")
+                   ".Lr%=:\n\taddi %0, %0, 1\n\taddi %0, %0, 1\n"
+                   ".Le%=:\n\tcsrw mtvec, t2\n\tj .Ld%=\n\t.balign 4\n"
+                   ".Lh%=:\n\tcsrw mepc, t1\n\tmret\n"
+                   ".Ld%=:\n\t.option pop"
+                   : "+r"(x) : : "t0", "t1", "t2", "memory");
+  Check("trap_squashes_setup.x", 5, x, 2);
+}
+
 void CountFromLoad() {  // lp.setup reads t0 right after a load writes it (load-use)
   uint64_t x = 0, y = 0;
   __asm__ volatile("ld t0, 0(%2)\n\t" LOOP W("addi %0, %0, 1") W("add %1, %1, %0") END
@@ -156,10 +192,12 @@ int main() {
     MulBody(c);
     BackToBack(c);
     DependentUse(c);
+    StallAtEnd(c);
   }
   for (uint64_t c : {1, 2, 3, 64}) Qmac8Kernel(c);
   CountFromLoad();
   CountFromAlu();
+  TrapSquashesSetup();
   const uint64_t i1 = read_instret();
   if (failures) {
     std::printf("FAIL: hwloop %u of %u checks failed\n", failures, checks);

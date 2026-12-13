@@ -39,10 +39,11 @@ def spike_console(elf, spike_args, workdir):
 
 
 def regions(console):
-    """Measured regions as {name: (n, instret)}."""
-    found = {m[0]: (int(m[1]), int(m[2])) for m in REGION.findall(console)}
-    found.update({f'counters_{m[0]}': (0, int(m[1])) for m in COUNTERS.findall(console)})
-    return found
+    """Measured regions as {name: (n, instret)}; a repeated region name is an error (None)."""
+    entries = [(m[0], (int(m[1]), int(m[2]))) for m in REGION.findall(console)]
+    entries += [(f'counters_{m[0]}', (0, int(m[1]))) for m in COUNTERS.findall(console)]
+    found = dict(entries)
+    return found if len(found) == len(entries) else None
 
 
 def cycle_counts(rtl_console):
@@ -60,12 +61,15 @@ def compare_elf(elf, spike_args, workdir, require_regions=False):
     good = (spike_rc == 0 and rtl_run.returncode == 0 and 'PASS' in spike and 'PASS' in rtl
             and 'FAIL' not in spike)
     spike_regions, rtl_regions, cycles = regions(spike), regions(rtl), cycle_counts(rtl)
+    if spike_regions is None or rtl_regions is None:  # a region reported twice
+        good = False
+        spike_regions, rtl_regions = spike_regions or {}, rtl_regions or {}
     if spike_regions.keys() != rtl_regions.keys() or (require_regions and not spike_regions):
         good = False
     rows = []
     for region, (n, instret) in spike_regions.items():
-        rtl_instret = rtl_regions.get(region, (None, None))[1]
-        if rtl_instret != instret:
+        rtl_n, rtl_instret = rtl_regions.get(region, (None, None))
+        if (rtl_n, rtl_instret) != (n, instret):  # same workload size and same retired instructions
             good = False
         c = cycles.get(region)
         rows.append(dict(elf=Path(elf).as_posix(), region=region, n=n, spike_instret=instret,

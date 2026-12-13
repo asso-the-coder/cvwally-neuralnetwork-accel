@@ -66,7 +66,12 @@ int main() {
 #ifdef CVW_TARGET_WALLY
   // Wally's event counters 3+ count only while their mhpmevent selector is nonzero.
   __asm__ volatile("csrw mhpmevent3, %0\n\tcsrw mhpmevent6, %0" : : "r"(1) : "memory");
-  const uint64_t b0 = ReadBranches(), m0 = ReadMispredicts(), c0 = ReadCycle();
+  const uint64_t b0 = ReadBranches(), m0 = ReadMispredicts();
+#endif
+  // Counter reads hug the call: the cycle window is the instret window plus the two instret reads
+  // (a few cycles out of hundreds of thousands).
+#ifdef CVW_TARGET_WALLY
+  const uint64_t c0 = ReadCycle();
 #endif
   const uint64_t i0 = read_instret();
   cvw::Conv1x1(p, kMultiplier, kShift, in, kInput, filter, kWeights, folded, out, output
