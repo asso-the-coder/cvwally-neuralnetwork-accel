@@ -56,6 +56,8 @@ setup.write_text('\n'.join(out) + '\n')
 # 2. Makefile: topographical mode for saed32psyn as well as tsmc28psyn.
 make = synth / 'Makefile'
 text = make.read_text()
+# Idempotent: undo a previous run's pipefail prefix first, then apply both edits from the stock form.
+text = text.replace('\tset -o pipefail; dc_shell-xg-t', '\tdc_shell-xg-t')
 old = 'ifeq ($(TECH), tsmc28psyn)\n\tdc_shell-xg-t -64bit -topographical_mode'
 new = 'ifneq ($(filter $(TECH),tsmc28psyn saed32psyn),)\n\tdc_shell-xg-t -64bit -topographical_mode'
 if old in text:
