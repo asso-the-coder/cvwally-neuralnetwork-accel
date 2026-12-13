@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Run the same Wally-target ELF on Spike and on the CV-Wally RTL and check they agree.
+
+For each ELF: both runs must succeed, report PASS and no FAIL, and every measured region
+(`microbench,<region>,<n>,<instret>` lines, if the program has any) must retire the same number of instructions on both.
+Wally builds do not wait for the host to clear tohost, so Spike's console is decoded from its
+commit log (HTIF putchar stores to tohost) instead of its stdout.
+Prints one CSV row per region: elf,region,spike_instret,rtl_instret,rtl_cycles,cpi.
+"""
+import argparse
+import csv
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+REGION = re.compile(r'^microbench,(\w+),(\d+),(\d+)$', re.M)
+CYCLES = re.compile(r'^cycles,(\w+),(\d+),(\d+)$', re.M)
+
+
+def spike_console(elf, spike_args, workdir):
+    trace = Path(workdir) / (Path(elf).stem + '.commits')
+    run = subprocess.run(['spike', *spike_args, '-l', '--log-commits', f'--log={trace}', elf],
+                         capture_output=True, text=True, timeout=600)
+    nm = subprocess.check_output(['riscv-none-elf-nm', elf], text=True)
+    tohost = re.search(r'^([0-9a-f]+) \w tohost$', nm, re.M)[1].lstrip('0')
+    store = re.compile(r'mem 0x0*' + tohost + r' 0x([0-9a-f]+)')
+    chars = []
+    with trace.open() as log:
+        for line in log:
+            match = store.search(line)
+            if match and int(match[1], 16) >> 48 == 0x101:
+                chars.append(chr(int(match[1], 16) & 255))
+    return run.returncode, ''.join(chars)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('--spike-args', default='--isa=rv64imc_zicntr',
+                        help='Spike arguments (add the extension library for X configs)')
+    parser.add_argument('--csv', type=Path, help='also write the rows to this CSV file')
+    parser.add_argument('elfs', nargs='+')
+    args = parser.parse_args()
+    rows, ok = [], True
+    with tempfile.TemporaryDirectory() as workdir:
+        for elf in args.elfs:
+            spike_rc, spike = spike_console(elf, args.spike_args.split(), workdir)
+            rtl_run = subprocess.run([str(ROOT / 'scripts/run_rtl.sh'), elf],
+                                     capture_output=True, text=True)
+            rtl = rtl_run.stdout + rtl_run.stderr
+            # run_rtl.sh is nonzero when the test reports failure through tohost or hangs.
+            good = (spike_rc == 0 and rtl_run.returncode == 0 and 'PASS' in spike and 'PASS' in rtl
+                    and 'FAIL' not in spike)
+            spike_regions = {m[0]: int(m[2]) for m in REGION.findall(spike)}
+            rtl_regions = {m[0]: int(m[2]) for m in REGION.findall(rtl)}
+            cycles = {m[0]: int(m[2]) for m in CYCLES.findall(rtl)}
+            if spike_regions.keys() != rtl_regions.keys():
+                good = False
+            for region, instret in spike_regions.items():
+                rtl_instret = rtl_regions.get(region)
+                if rtl_instret != instret:
+                    good = False
+                c = cycles.get(region)
+                rows.append([Path(elf).as_posix(), region, instret, rtl_instret, c,
+                             f'{c / rtl_instret:.4f}' if c and rtl_instret else ''])
+            print(f'{"PASS" if good else "FAIL"}: {elf} spike_rc={spike_rc} rtl_rc={rtl_run.returncode}',
+                  flush=True)
+            ok &= good
+    writer = csv.writer(sys.stdout)
+    header = ['elf', 'region', 'spike_instret', 'rtl_instret', 'rtl_cycles', 'cpi']
+    writer.writerow(header)
+    writer.writerows(rows)
+    if args.csv:
+        with args.csv.open('w', newline='') as out:
+            csv.writer(out).writerows([header, *rows])
+    return 0 if ok else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

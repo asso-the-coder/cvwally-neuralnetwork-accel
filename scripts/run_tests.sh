@@ -133,4 +133,46 @@ for config in "${configs[@]}"; do
         fail "$config full model (real image)"
     fi
 done
+# CV-Wally RTL (Verilator): the same instruction tests, run on the hardware model. Optional: skipped when
+# scripts/setup_wally.sh has not been run.
+source scripts/env.sh
+if [[ -x "$TOOLS_DIR/verilator/bin/verilator" && -f "$WALLY/config/rv64imc_xqmac/config.vh" ]]; then
+    x2_spike_args=$(python3 scripts/configs.py --spike-args x2 | tr '\n' ' ')
+    if make CONFIG=x2 TARGET=wally xqmac-tests rqnt-tests xqmac-hazards microbench \
+            build/x2/wally/baremetal/custom0_funct3.elf build/x2/wally/baremetal/custom0_funct7.elf &&
+        make CONFIG=b0 TARGET=wally microbench counters; then
+        # Same ELF on Spike and RTL: PASS on both and identical retired instructions per measured region.
+        if python3 scripts/compare_spike_rtl.py --spike-args "--isa=rv64imc_zicntr ${x2_spike_args/--isa=rv64imc /}" \
+                build/x2/wally/xqmac_tests.elf build/x2/wally/rqnt_tests.elf build/x2/wally/xqmac_hazards.elf \
+                build/x2/wally/microbench.elf; then
+            pass 'RTL: qmac8/rqnt vectors, hazards, microbench (Spike = RTL instret)'
+        else
+            fail 'RTL: qmac8/rqnt vectors, hazards, microbench'
+        fi
+        if python3 scripts/compare_spike_rtl.py build/b0/wally/microbench.elf build/b0/wally/baremetal/counters.elf; then
+            pass 'RTL: scalar baseline (Spike = RTL instret)'
+        else
+            fail 'RTL: scalar baseline'
+        fi
+        # Reserved custom-0 encodings trap; without Xqmac (rv64imc_base) qmac8 and rqnt trap.
+        rtl_traps() { # <config> <elf>
+            local log status=0
+            log=$(RTL_CONFIG=$1 scripts/run_rtl.sh "$2" 2>&1) || status=$?
+            [[ $status != 0 ]] && grep -Eq '^trap: mcause=0x0*2 ' <<< "$log"
+        }
+        for case in rv64imc_xqmac:build/x2/wally/baremetal/custom0_funct3.elf \
+                    rv64imc_xqmac:build/x2/wally/baremetal/custom0_funct7.elf \
+                    rv64imc_base:build/x2/wally/xqmac_tests.elf rv64imc_base:build/x2/wally/rqnt_tests.elf; do
+            if rtl_traps "${case%%:*}" "${case#*:}"; then
+                pass "RTL: illegal-instruction trap (${case%%:*}, $(basename "${case#*:}"))"
+            else
+                fail "RTL: illegal-instruction trap (${case%%:*}, $(basename "${case#*:}"))"
+            fi
+        done
+    else
+        fail 'RTL: build Wally-target programs'
+    fi
+else
+    echo 'SKIP: RTL tests (run scripts/setup_wally.sh to install CV-Wally and Verilator)'
+fi
 exit "$failed"

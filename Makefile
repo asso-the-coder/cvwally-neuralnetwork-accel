@@ -26,7 +26,7 @@ ifeq ($(TARGET),wally)
 CFLAGS += -DCVW_TARGET_WALLY
 endif
 RUNTIME = src/runtime/crt0.S src/runtime/htif.c src/runtime/syscalls.c
-PROGRAMS = hello exitcode illegal_fp
+PROGRAMS = hello exitcode illegal_fp custom0_funct3 custom0_funct7
 ELFS = $(addprefix $(BUILD)/baremetal/,$(addsuffix .elf,$(PROGRAMS)))
 
 .PHONY: all run-hello clean counters
@@ -139,3 +139,7 @@ rqnt-tests: $(BUILD)/rqnt_tests.elf
 $(BUILD)/rqnt_tests.elf: $(BUILD)/tests/rqnt.o $(BUILD)/runtime/crt0.o $(BUILD)/runtime/htif.o $(BUILD)/runtime/syscalls.o $(BUILD)/libtflm.a $(LINK_SCRIPT)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(filter %.o %.a,$^) -o $@
 -include $(BUILD)/tests/rqnt.d
+xqmac-hazards: $(BUILD)/xqmac_hazards.elf
+$(BUILD)/xqmac_hazards.elf: $(BUILD)/tests/xqmac_hazards.o $(BUILD)/runtime/crt0.o $(BUILD)/runtime/htif.o $(BUILD)/runtime/syscalls.o $(BUILD)/libtflm.a $(LINK_SCRIPT)
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(filter %.o %.a,$^) -o $@
+-include $(BUILD)/tests/xqmac_hazards.d

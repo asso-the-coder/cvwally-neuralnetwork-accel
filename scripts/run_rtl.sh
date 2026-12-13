@@ -4,7 +4,7 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source "$SCRIPT_DIR/env.sh"
 export CCACHE_DIR="$TOOLS_DIR/cache/ccache"
 if (( $# == 0 )); then
-    echo 'Usage: scripts/run_rtl.sh <elf> [more elfs]' >&2
+    echo 'Usage: [RTL_CONFIG=rv64imc_xqmac|rv64imc_base] scripts/run_rtl.sh <elf> [more elfs]' >&2
     exit 2
 fi
 export JOBS=${JOBS:-4}
@@ -22,7 +22,7 @@ for elf in "$@"; do
     start=$SECONDS
     result=0
     timeout -k 5s "${RTL_TIMEOUT:-1800}s" python3 "$WALLY/bin/wsim" \
-        rv64imc_xqmac "$elf" -s verilator -p PrintHPMCounters=1 || result=$?
+        "${RTL_CONFIG:-rv64imc_xqmac}" "$elf" -s verilator -p PrintHPMCounters=1 || result=$?
     printf 'RTL wall time: %s seconds; status: %s; ELF: %s\n' "$((SECONDS-start))" "$result" "$elf"
     if (( result != 0 )); then status=$result; fi
 done

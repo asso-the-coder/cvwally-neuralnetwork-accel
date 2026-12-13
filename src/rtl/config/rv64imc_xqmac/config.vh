@@ -1,5 +1,6 @@
 // Based on CV-Wally rv64i at 4a741a101ad5f04d494d7c2a8c1e17d099ad463e.
 // Enable Zicsr, M, Zmmul, Zca, Zicntr, Zihpm; use seven counters as in rv32imc.
+// Adds the Xqmac custom instructions (qmac8, rqnt); see docs/isa_xqmac.md.
 //////////////////////////////////////////
 // config.vh
 //
@@ -224,5 +225,10 @@ localparam DIVCOPIES = 32'd4;
 // Memory synthesis configuration
 localparam logic USE_SRAM = 0;
 localparam logic LATCH_BASED_REGISTERFILE = 0; // integer register file built from latches for smaller ASIC area, or flops for FPGAs
+
+// Xqmac custom instructions (qmac8, rqnt). The define tells parameter-defs.vh this config sets the flag;
+// stock configs leave it undefined and get XQMAC_SUPPORTED = 0.
+`define CVW_XQMAC_PARAMS
+localparam logic XQMAC_SUPPORTED = 1;
 
 `include "config-shared.vh"

@@ -29,6 +29,9 @@ checkout_pin() {
     git -C "$directory" checkout --detach "$pin"
     git -C "$directory" reset --hard "$pin"
 }
+# Remove files a previous run's patch added, so the patch re-applies cleanly. Only src/: the generated
+# configs and Verilator build directories elsewhere are kept so an unchanged simulator is reused.
+clean_patched() { git -C "$1" clean -fdq -- src; }
 if ! match_stamp "$TOOLS_DIR/.verilator-stamp" "$VERILATOR_COMMIT" ||
     [[ ! -x "$TOOLS_DIR/verilator/bin/verilator" ]]; then
     checkout_pin "$TOOLS_DIR/src/verilator" https://github.com/verilator/verilator.git "$VERILATOR_COMMIT"
@@ -45,12 +48,21 @@ if ! match_stamp "$TOOLS_DIR/.verilator-stamp" "$VERILATOR_COMMIT" ||
     printf 'Verilator build/install: %s seconds\n' "$((SECONDS-start))"
 fi
 checkout_pin "$WALLY" https://github.com/openhwgroup/cvw.git "$CVW_COMMIT"
+clean_patched "$WALLY"
 config_dir="$WALLY/config/rv64imc_xqmac"
 mkdir -p "$config_dir"
 # Preserve mtime on an unchanged config so wsim can reuse the simulator.
 if ! cmp -s "$SCRIPT_DIR/../src/rtl/config/rv64imc_xqmac/config.vh" "$config_dir/config.vh"; then
     cp "$SCRIPT_DIR/../src/rtl/config/rv64imc_xqmac/config.vh" "$config_dir/config.vh"
 fi
+# rv64imc_base: the same core without the custom instructions (illegal-instruction tests, synthesis baseline).
+base_dir="$WALLY/config/rv64imc_base"
+mkdir -p "$base_dir"
+sed -e 's/^localparam logic XQMAC_SUPPORTED = 1;/localparam logic XQMAC_SUPPORTED = 0;/' \
+    "$config_dir/config.vh" > "$base_dir/config.vh.new"
+grep -q '^localparam logic XQMAC_SUPPORTED = 0;' "$base_dir/config.vh.new"
+if cmp -s "$base_dir/config.vh.new" "$base_dir/config.vh"; then rm "$base_dir/config.vh.new"
+else mv "$base_dir/config.vh.new" "$base_dir/config.vh"; fi
 if [[ -s "$SCRIPT_DIR/../src/rtl/cvw.patch" ]]; then
     git -C "$WALLY" apply "$SCRIPT_DIR/../src/rtl/cvw.patch"
 fi
