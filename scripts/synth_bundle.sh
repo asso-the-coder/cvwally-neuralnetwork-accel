@@ -6,7 +6,8 @@
 # COURSE_DIR holds the course-provided synth.tcl and .synopsys_dc.setup (SAED32 flow); they are copied
 # into the bundle, not into this repository. Output: build/synth/cvw-synth-<commit>.tar.gz containing
 # the pinned CV-Wally commit with src/rtl/cvw.patch applied, three synthesis configurations, the course
-# files, scripts/synth_run.sh (as run_synth.sh) and a MANIFEST. The configurations are linted here.
+# files, scripts/synth_run.sh (as run_synth.sh), scripts/parse_synth.py and a MANIFEST. The
+# configurations are linted here.
 #
 # Cores (identical except for the feature flags; DTIM/IROM/boot ROM/uncore RAM trimmed to 512 bytes as in
 # Wally's own syn_* configurations, so memory is small and equal across cores and deltas are core logic):
@@ -57,6 +58,7 @@ make_config syn_rv64imc_x3 1 1
 cp "$course/synth.tcl" "$stage/cvw/synthDC/scripts/synth.tcl"
 cp "$course/.synopsys_dc.setup" "$stage/cvw/synthDC/.synopsys_dc.setup"
 cp "$root/scripts/synth_run.sh" "$stage/run_synth.sh"
+cp "$root/scripts/parse_synth.py" "$stage/parse_synth.py"  # the runner checks each run's reports with it
 chmod +x "$stage/run_synth.sh"
 cat > "$stage/MANIFEST" <<EOF
 cvw-neuralnetwork-accel synthesis bundle

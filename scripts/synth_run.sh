@@ -59,9 +59,15 @@ text = make.read_text()
 old = 'ifeq ($(TECH), tsmc28psyn)\n\tdc_shell-xg-t -64bit -topographical_mode'
 new = 'ifneq ($(filter $(TECH),tsmc28psyn saed32psyn),)\n\tdc_shell-xg-t -64bit -topographical_mode'
 if old in text:
-    make.write_text(text.replace(old, new))
+    text = text.replace(old, new)
 elif new not in text:
     sys.exit('synthDC/Makefile: rundc target not recognized')
+# rundc pipes dc_shell through tee; pipefail (rundc only: other targets rely on "| true") keeps DC's
+# exit status. make is run with SHELL=/bin/bash below.
+text = text.replace('\tdc_shell-xg-t -64bit', '\tset -o pipefail; dc_shell-xg-t -64bit')
+if text.count('\tset -o pipefail; dc_shell-xg-t -64bit') != 2:
+    sys.exit('synthDC/Makefile: rundc recipe lines not recognized')
+make.write_text(text)
 
 # 3. wrapperGen.py: read and write the HDL as UTF-8 regardless of the workstation locale.
 gen = synth / 'scripts/wrapperGen.py'
@@ -103,23 +109,20 @@ finish() {
     done
     pids=() names=()
 }
-# One synthesis. make's status alone is not enough (rundc pipes dc_shell through tee, and DC can exit 0
-# after errors), so a run is OK only if make succeeded, DC printed no Error:/Fatal: line, and this run's
-# directory holds complete reports: the clk timing group, the total cell area and both power totals.
+# One synthesis. A run is OK only if make (and through pipefail, DC) succeeded, DC printed no Error:/Fatal:
+# line, and this run's reports parse with the same code that will parse them at home
+# (parse_synth.py --check-run: clk timing group, total cell area, both power totals with units).
 run_one() { # <core> <freq> <log>
     local rc=0 dirs dir problem=''
-    make synth DESIGN=wallypipelinedcore CONFIG="syn_rv64imc_$1" TECH=saed32psyn FREQ="$2" \
+    make SHELL=/bin/bash synth DESIGN=wallypipelinedcore CONFIG="syn_rv64imc_$1" TECH=saed32psyn FREQ="$2" \
         MAXOPT=0 USESRAM=0 SAIFPOWER=0 TITLE="$title" > "$3" 2>&1 || rc=$?
     dirs=$(find runs -maxdepth 1 -type d -name "wallypipelinedcore_syn_rv64imc_$1_orig_*_$2_MHz_*_${title}_*")
     dir=$dirs
     if (( rc )); then problem="make exited $rc"
     elif [[ -z $dirs || $(wc -l <<< "$dirs") != 1 ]]; then problem='run directory not found (or not unique)'
     elif grep -qE '^(Error|Fatal)' "$3"; then problem="DC reported: $(grep -m1 -E '^(Error|Fatal)' "$3")"
-    elif ! grep -q "Timing Path Group 'clk'" "$dir/reports/qor.rep" 2>/dev/null ||
-         ! grep -q 'Critical Path Slack:' "$dir/reports/qor.rep"; then problem='qor.rep incomplete'
-    elif ! grep -q 'Total cell area:' "$dir/reports/area.rep" 2>/dev/null; then problem='area.rep incomplete'
-    elif ! grep -q 'Total Dynamic Power' "$dir/reports/power.rep" 2>/dev/null ||
-         ! grep -q 'Cell Leakage Power' "$dir/reports/power.rep"; then problem='power.rep incomplete'
+    elif ! python3 "$here/parse_synth.py" --check-run "$dir" >> "$3" 2>&1; then
+        problem="reports do not parse ($(tail -n 1 "$3"))"
     fi
     if [[ -n $problem ]]; then echo "RUN CHECK FAILED: $problem" >> "$3"; return 1; fi
     echo "RUN CHECK OK: $dir" >> "$3"

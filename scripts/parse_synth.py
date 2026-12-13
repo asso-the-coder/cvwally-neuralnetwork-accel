@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Parse the workstation synthesis reports (scripts/synth_run.sh) into results/synth*.csv and a plot.
 
-Input: the synth_reports_*.tar.gz from the workstation (or its unpacked directory). For every run
+Input: the synth_reports_*.tar.gz from the workstation (or its unpacked directory). The workstation
+runner also calls `parse_synth.py --check-run RUN_DIR` on each finished run, so a run is only marked OK
+there if it parses here (that mode must stay Python 3.6 compatible: no matplotlib, no newer syntax). For every run
 (core x target frequency) it reads Design Compiler's qor.rep, area.rep and power.rep:
   - timing: clock period, worst slack, critical-path length; Fmax estimate = 1000 / (period - slack)
   - area: total cell area and the area of the added units (qmac8, rqntpost, hwloop) and the main blocks
@@ -69,6 +71,8 @@ def unit_areas(area_rep):
 
 def parse_run(run, manifest):
     m = RUN_DIR.search(run.name)
+    if not m:
+        raise ValueError('not a synthesis run directory: {}'.format(run.name))
     reports = run / 'reports'
     qor = (reports / 'qor.rep').read_text()
     area = (reports / 'area.rep').read_text()
@@ -165,10 +169,21 @@ def safe_extract(tar, dest):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('reports', type=Path, help='synth_reports_*.tar.gz or its unpacked directory')
+    parser.add_argument('reports', type=Path, nargs='?', help='synth_reports_*.tar.gz or its unpacked directory')
+    parser.add_argument('--check-run', type=Path, metavar='RUN_DIR',
+                        help='only check that one DC run directory parses (used on the workstation)')
     parser.add_argument('--allow-partial', action='store_true', help='parse what exists despite failed runs')
     parser.add_argument('--results', type=Path, default=ROOT / 'results')
     args = parser.parse_args()
+    if args.check_run:
+        try:
+            row = parse_run(args.check_run, {})
+        except (OSError, ValueError, TypeError) as e:
+            raise SystemExit('report check failed: {}'.format(e))
+        print('report check OK: {core} {target_mhz} MHz slack={slack_ns} ns area={cell_area_um2}'.format(**row))
+        return
+    if args.reports is None:
+        parser.error('reports is required')
     with tempfile.TemporaryDirectory() as tmp:
         top = args.reports
         if top.is_file():
