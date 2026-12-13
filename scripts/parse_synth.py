@@ -5,11 +5,11 @@ Input: the synth_reports_*.tar.gz from the workstation (or its unpacked director
 (core x target frequency) it reads Design Compiler's qor.rep, area.rep and power.rep:
   - timing: clock period, worst slack, critical-path length; Fmax estimate = 1000 / (period - slack)
   - area: total cell area and the area of the added units (qmac8, rqntpost, hwloop) and the main blocks
-  - power: dynamic and leakage (DC estimate, no switching activity)
+  - power: dynamic and leakage (DC estimate, no switching activity), converted to mW / uW
 Writes results/synth.csv (one row per run) and results/synth_summary.csv (one row per core):
-  area compared at the highest target frequency that every core meets (so no core is upsized to
-  chase timing), Fmax from each core's tightest run. A failed or incomplete run stops the script unless
-  --allow-partial is given.
+  area compared at the lowest (most relaxed) target that every core meets, where no core is upsized to
+  chase timing; area at the highest common met target is reported alongside; Fmax from each core's
+  tightest run. A failed, incomplete or duplicated run stops the script unless --allow-partial is given.
 """
 import argparse
 import csv
@@ -32,6 +32,17 @@ def number(pattern, text, required=True):
             raise ValueError(f'missing {pattern!r}')
         return None
     return float(m.group(1))
+
+
+POWER_UNITS = {'pW': 1e-12, 'nW': 1e-9, 'uW': 1e-6, 'mW': 1e-3, 'W': 1.0}
+
+
+def power(pattern, text, unit):
+    """A DC power total in the requested unit, whatever unit the report uses."""
+    m = re.search(pattern + r'\s*=\s*([0-9.eE+-]+)\s*(pW|nW|uW|mW|W)\b', text, re.M)
+    if not m:
+        raise ValueError(f'missing or unrecognized {pattern!r} in power.rep')
+    return float(m.group(1)) * POWER_UNITS[m.group(2)] / POWER_UNITS[unit]
 
 
 def clock_group(qor):
@@ -61,8 +72,7 @@ def parse_run(run, manifest):
     reports = run / 'reports'
     qor = (reports / 'qor.rep').read_text()
     area = (reports / 'area.rep').read_text()
-    power_file = reports / 'power.rep'
-    power = power_file.read_text() if power_file.exists() else ''
+    power_rep = (reports / 'power.rep').read_text()
     clk = clock_group(qor)
     period = number(r'Critical Path Clk Period:\s+(-?[0-9.]+)', clk)
     slack = number(r'Critical Path Slack:\s+(-?[0-9.]+)', clk)
@@ -72,8 +82,8 @@ def parse_run(run, manifest):
                cell_area_um2=number(r'^\s*Total cell area:\s+([0-9.]+)', area),
                combinational_area_um2=number(r'^\s*Combinational area:\s+([0-9.]+)', area),
                noncombinational_area_um2=number(r'^\s*Noncombinational area:\s+([0-9.]+)', area),
-               dynamic_power_mw=number(r'Total Dynamic Power\s+=\s+([0-9.]+)\s*mW', power, False),
-               leakage_power_uw=number(r'Cell Leakage Power\s+=\s+([0-9.]+)\s*uW', power, False))
+               dynamic_power_mw=round(power(r'Total Dynamic Power', power_rep, 'mW'), 6),
+               leakage_power_uw=round(power(r'Cell Leakage Power', power_rep, 'uW'), 6))
     units = unit_areas(area)
     for unit in UNITS:
         row[f'{unit}_area_um2'] = units.get(unit, 0.0 if unit in ('qmac8', 'rqntpost', 'hwloop') else '')
@@ -86,13 +96,15 @@ def summarize(rows):
               if all(any(r['core'] == c and r['target_mhz'] == f and r['met'] for r in rows) for c in CORES)]
     if not common:
         raise ValueError('no target frequency is met by every core; rerun with lower --freqs')
-    ref_mhz = common[-1]
+    ref_mhz, tight_mhz = common[0], common[-1]
     summary, base = [], None
     for core in CORES:
         runs = [r for r in rows if r['core'] == core]
         at_ref = next(r for r in runs if r['target_mhz'] == ref_mhz)
         tightest = max(runs, key=lambda r: r['target_mhz'])
+        at_tight = next(r for r in runs if r['target_mhz'] == tight_mhz)
         s = dict(core=core, area_ref_mhz=ref_mhz, cell_area_um2=at_ref['cell_area_um2'],
+                 area_tight_mhz=tight_mhz, cell_area_tight_um2=at_tight['cell_area_um2'],
                  qmac8_area_um2=at_ref['qmac8_area_um2'], rqntpost_area_um2=at_ref['rqntpost_area_um2'],
                  hwloop_area_um2=at_ref['hwloop_area_um2'],
                  max_met_mhz=max((r['target_mhz'] for r in runs if r['met']), default=''),
@@ -139,6 +151,18 @@ def plot(summary, out):
     plt.close(fig)
 
 
+def safe_extract(tar, dest):
+    """Extract regular files and directories only, all inside dest (Python 3.10+, no tar filters)."""
+    root = dest.resolve()
+    for member in tar.getmembers():
+        target = (dest / member.name).resolve()
+        if root != target and root not in target.parents:
+            raise SystemExit(f'unsafe path in archive: {member.name}')
+        if not (member.isfile() or member.isdir()):
+            raise SystemExit(f'unexpected member type in archive: {member.name}')
+    tar.extractall(dest)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('reports', type=Path, help='synth_reports_*.tar.gz or its unpacked directory')
@@ -149,12 +173,15 @@ def main():
         top = args.reports
         if top.is_file():
             with tarfile.open(top) as tar:
-                tar.extractall(tmp, filter='data')
+                safe_extract(tar, Path(tmp))
             top = Path(tmp)
         manifest = dict(line.split('=', 1) for line in (top / 'MANIFEST').read_text().splitlines()
                         if '=' in line)
         manifest = {k: manifest[k] for k in ('repo_commit', 'repo_dirty', 'cvw_commit', 'cvw_patch_sha256')}
-        status = (top / 'logs/status.txt').read_text()
+        statuses = list(top.glob('logs_*/status.txt'))
+        if len(statuses) != 1:
+            raise SystemExit(f'expected one logs_*/status.txt in the archive, found {len(statuses)}')
+        status = statuses[0].read_text()
         if 'FAIL' in status and not args.allow_partial:
             raise SystemExit('workstation reported failed runs:\n' + status)
         runs = sorted(p.parent for p in top.glob('cvw/synthDC/runs/*/reports') if RUN_DIR.search(p.parent.name))
@@ -168,6 +195,10 @@ def main():
                 print(f'skipped {run.name}: {e}')
     if not rows:
         raise SystemExit('no synthesis runs found')
+    pairs = [(r['core'], r['target_mhz']) for r in rows]
+    duplicates = sorted({p for p in pairs if pairs.count(p) > 1})
+    if duplicates:
+        raise SystemExit(f'more than one run for {duplicates}; the archive mixes attempts')
     rows.sort(key=lambda r: (CORES.index(r['core']), r['target_mhz']))
     expected = {(c, f) for c in CORES for f in {r['target_mhz'] for r in rows}}
     missing = expected - {(r['core'], r['target_mhz']) for r in rows}

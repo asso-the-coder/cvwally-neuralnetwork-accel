@@ -86,34 +86,48 @@ if hook not in lines:
 PY
 
 cd "$WALLY/synthDC"
-mkdir -p "$here/logs"
-status="$here/logs/status.txt"
+# Every invocation gets its own id: it names this invocation's log directory, its DC run directories
+# (through TITLE) and its archive, so a rerun never mixes with or picks up an earlier attempt.
+inv=$(date +%Y%m%d%H%M%S)_$$
+title="accel${inv}"
+logs="$here/logs_$inv"
+mkdir -p "$logs"
+status="$logs/status.txt"
 : > "$status"
 pids=() names=()
 finish() {
     local i
     for i in "${!pids[@]}"; do
         if wait "${pids[$i]}"; then echo "OK   ${names[$i]}" | tee -a "$status"
-        else echo "FAIL ${names[$i]} (logs/${names[$i]}.log)" | tee -a "$status"; fi
+        else echo "FAIL ${names[$i]} ($(tail -n 1 "$logs/${names[$i]}.log"))" | tee -a "$status"; fi
     done
     pids=() names=()
 }
-# One synthesis. The Makefile pipes dc_shell through tee and DC can exit 0 after errors, so success is
-# judged by the reports: this run's directory must hold qor.rep and an area.rep with a total cell area.
+# One synthesis. make's status alone is not enough (rundc pipes dc_shell through tee, and DC can exit 0
+# after errors), so a run is OK only if make succeeded, DC printed no Error:/Fatal: line, and this run's
+# directory holds complete reports: the clk timing group, the total cell area and both power totals.
 run_one() { # <core> <freq> <log>
-    local marker dir
-    marker=$(mktemp "$here/logs/.start.XXXXXX")
+    local rc=0 dirs dir problem=''
     make synth DESIGN=wallypipelinedcore CONFIG="syn_rv64imc_$1" TECH=saed32psyn FREQ="$2" \
-        MAXOPT=0 USESRAM=0 SAIFPOWER=0 TITLE=accel > "$3" 2>&1 || true
-    dir=$(find runs -maxdepth 1 -type d -newer "$marker" \
-        -name "wallypipelinedcore_syn_rv64imc_$1_orig_*_$2_MHz_*_accel_*" | sort | tail -n 1)
-    rm -f "$marker"
-    [[ -n $dir && -s $dir/reports/qor.rep ]] && grep -q 'Total cell area' "$dir/reports/area.rep" 2>/dev/null
+        MAXOPT=0 USESRAM=0 SAIFPOWER=0 TITLE="$title" > "$3" 2>&1 || rc=$?
+    dirs=$(find runs -maxdepth 1 -type d -name "wallypipelinedcore_syn_rv64imc_$1_orig_*_$2_MHz_*_${title}_*")
+    dir=$dirs
+    if (( rc )); then problem="make exited $rc"
+    elif [[ -z $dirs || $(wc -l <<< "$dirs") != 1 ]]; then problem='run directory not found (or not unique)'
+    elif grep -qE '^(Error|Fatal)' "$3"; then problem="DC reported: $(grep -m1 -E '^(Error|Fatal)' "$3")"
+    elif ! grep -q "Timing Path Group 'clk'" "$dir/reports/qor.rep" 2>/dev/null ||
+         ! grep -q 'Critical Path Slack:' "$dir/reports/qor.rep"; then problem='qor.rep incomplete'
+    elif ! grep -q 'Total cell area:' "$dir/reports/area.rep" 2>/dev/null; then problem='area.rep incomplete'
+    elif ! grep -q 'Total Dynamic Power' "$dir/reports/power.rep" 2>/dev/null ||
+         ! grep -q 'Cell Leakage Power' "$dir/reports/power.rep"; then problem='power.rep incomplete'
+    fi
+    if [[ -n $problem ]]; then echo "RUN CHECK FAILED: $problem" >> "$3"; return 1; fi
+    echo "RUN CHECK OK: $dir" >> "$3"
 }
 for freq in $freqs; do
     for core in $cores; do
         name="syn_rv64imc_${core}_${freq}MHz"
-        run_one "$core" "$freq" "$here/logs/$name.log" &
+        run_one "$core" "$freq" "$logs/$name.log" &
         pids+=("$!") names+=("$name")
         echo "started $name"
         if (( ${#pids[@]} >= jobs )); then finish; fi
@@ -121,9 +135,13 @@ for freq in $freqs; do
 done
 finish
 
-archive="$here/synth_reports_${site}_$(date +%Y%m%d-%H%M).tar.gz"
-tar -czf "$archive" -C "$here" MANIFEST logs \
-    $(cd "$here" && find cvw/synthDC/runs -maxdepth 2 \( -name reports -o -name '*.out' \) -path '*_accel_*')
+# Only this invocation's runs (reports and DC transcript) go into the archive.
+archive="$here/synth_reports_${site}_${inv}.tar.gz"
+tar -czf "$archive" -C "$here" MANIFEST "logs_$inv" \
+    $(cd "$here" && find cvw/synthDC/runs -maxdepth 2 \( -name reports -o -name '*.out' \) -path "*_${title}_*")
 echo "Reports: $archive"
 echo "Copy it back and run: python3 scripts/parse_synth.py $(basename "$archive")"
-grep -q FAIL "$status" && { echo 'Some runs failed (see logs/status.txt).'; exit 1; } || true
+if grep -q FAIL "$status"; then
+    echo 'Some runs failed (see the status above and their logs). The archive still holds every report.'
+    exit 1
+fi
