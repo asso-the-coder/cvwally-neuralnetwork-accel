@@ -5,22 +5,35 @@ endif
 TOOLS_DIR ?= $(HOME)/opt/cvwally
 include experiments/$(CONFIG).mk
 CONFIG_SPIKE_ARGS ?= --isa=rv64imc
+TARGET ?= spike
+ifeq ($(TARGET),spike)
 BUILD = build/$(CONFIG)
+LINK_SCRIPT = src/runtime/link.ld
+else ifeq ($(TARGET),wally)
+BUILD = build/$(CONFIG)/wally
+LINK_SCRIPT = src/runtime/link_wally.ld
+else
+$(error TARGET must be spike or wally)
+endif
 
 MAKEFLAGS += --no-builtin-rules
 CROSS ?= riscv-none-elf-
 SPIKE ?= spike
 CC = $(CROSS)gcc
 CFLAGS = -std=c11 -march=rv64imc_zicsr -mabi=lp64 -mcmodel=medany -O2 -Wall -Wextra -ffunction-sections -fdata-sections
-LDFLAGS = --specs=nano.specs -nostartfiles -Wl,--gc-sections -T src/runtime/link.ld
+LDFLAGS = --specs=nano.specs -nostartfiles -Wl,--gc-sections -T $(LINK_SCRIPT)
+ifeq ($(TARGET),wally)
+CFLAGS += -DCVW_TARGET_WALLY
+endif
 RUNTIME = src/runtime/crt0.S src/runtime/htif.c src/runtime/syscalls.c
 PROGRAMS = hello exitcode illegal_fp
 ELFS = $(addprefix $(BUILD)/baremetal/,$(addsuffix .elf,$(PROGRAMS)))
 
-.PHONY: all run-hello clean
+.PHONY: all run-hello clean counters
 all: $(ELFS)
+counters: $(BUILD)/baremetal/counters.elf
 
-$(BUILD)/baremetal/%.elf: src/tests/baremetal/%.c $(RUNTIME) src/runtime/htif.h src/runtime/link.ld Makefile experiments/$(CONFIG).mk
+$(BUILD)/baremetal/%.elf: src/tests/baremetal/%.c $(RUNTIME) src/runtime/htif.h $(LINK_SCRIPT) Makefile experiments/$(CONFIG).mk
 	mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(LDFLAGS) $(RUNTIME) $< -o $@
 
@@ -82,7 +95,7 @@ $(BUILD)/%.o: src/%.S Makefile experiments/$(CONFIG).mk
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(BUILD)/model_%.elf: $(BUILD)/app/main_%.o $(MODEL_OBJECTS) $(BUILD)/libtflm.a src/runtime/link.ld
+$(BUILD)/model_%.elf: $(BUILD)/app/main_%.o $(MODEL_OBJECTS) $(BUILD)/libtflm.a $(LINK_SCRIPT)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(filter %.o %.a,$^) -Wl,-Map,$(@:.elf=.map) -lm -o $@
 
 .SECONDARY: $(MODEL_OBJECTS) $(addprefix $(BUILD)/app/main_,$(addsuffix .o,0 1 2))
@@ -93,12 +106,12 @@ $(BUILD)/app/main_prof_0.o: src/app/main.cc src/app/op_profiler.h Makefile exper
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -DINPUT_INDEX=0 -DPROFILE_OPS -MMD -MP -c $< -o $@
 
-$(BUILD)/model_prof_0.elf: $(BUILD)/app/main_prof_0.o $(MODEL_OBJECTS) $(BUILD)/libtflm.a src/runtime/link.ld
+$(BUILD)/model_prof_0.elf: $(BUILD)/app/main_prof_0.o $(MODEL_OBJECTS) $(BUILD)/libtflm.a $(LINK_SCRIPT)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(filter %.o %.a,$^) -Wl,-Map,$(@:.elf=.map) -lm -o $@
 
 .PHONY: kernel-tests
 kernel-tests: $(BUILD)/kernel_tests.elf
-$(BUILD)/kernel_tests.elf: $(BUILD)/tests/kernels.o $(KERNEL_OBJECTS) $(BUILD)/app/debug_log.o $(BUILD)/runtime/cxx_support.o $(BUILD)/runtime/crt0.o $(BUILD)/runtime/htif.o $(BUILD)/runtime/syscalls.o $(BUILD)/libtflm.a src/runtime/link.ld
+$(BUILD)/kernel_tests.elf: $(BUILD)/tests/kernels.o $(KERNEL_OBJECTS) $(BUILD)/app/debug_log.o $(BUILD)/runtime/cxx_support.o $(BUILD)/runtime/crt0.o $(BUILD)/runtime/htif.o $(BUILD)/runtime/syscalls.o $(BUILD)/libtflm.a $(LINK_SCRIPT)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(filter %.o %.a,$^) -Wl,-Map,$(@:.elf=.map) -lm -o $@
 -include $(BUILD)/tests/kernels.d
 
@@ -112,9 +125,9 @@ build/xqmac/vectors.h: scripts/xqmac_golden.py
 $(BUILD)/tests/xqmac.o: build/xqmac/vectors.h
 xqmac-tests: $(BUILD)/xqmac_tests.elf
 microbench: $(BUILD)/microbench.elf
-$(BUILD)/xqmac_tests.elf: $(BUILD)/tests/xqmac.o $(BUILD)/runtime/crt0.o $(BUILD)/runtime/htif.o $(BUILD)/runtime/syscalls.o src/runtime/link.ld
+$(BUILD)/xqmac_tests.elf: $(BUILD)/tests/xqmac.o $(BUILD)/runtime/crt0.o $(BUILD)/runtime/htif.o $(BUILD)/runtime/syscalls.o $(LINK_SCRIPT)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(filter %.o,$^) -o $@
-$(BUILD)/microbench.elf: $(BUILD)/tests/microbench.o $(BUILD)/runtime/crt0.o $(BUILD)/runtime/htif.o $(BUILD)/runtime/syscalls.o $(BUILD)/libtflm.a src/runtime/link.ld
+$(BUILD)/microbench.elf: $(BUILD)/tests/microbench.o $(BUILD)/runtime/crt0.o $(BUILD)/runtime/htif.o $(BUILD)/runtime/syscalls.o $(BUILD)/libtflm.a $(LINK_SCRIPT)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(filter %.o %.a,$^) -o $@
 -include $(BUILD)/tests/xqmac.d $(BUILD)/tests/microbench.d
 
@@ -123,6 +136,6 @@ build/xqmac/rqnt_vectors.h: scripts/rqnt_golden.py build/model/efficientnet-lite
 	python3 $< --output $@
 $(BUILD)/tests/rqnt.o: build/xqmac/rqnt_vectors.h
 rqnt-tests: $(BUILD)/rqnt_tests.elf
-$(BUILD)/rqnt_tests.elf: $(BUILD)/tests/rqnt.o $(BUILD)/runtime/crt0.o $(BUILD)/runtime/htif.o $(BUILD)/runtime/syscalls.o $(BUILD)/libtflm.a src/runtime/link.ld
+$(BUILD)/rqnt_tests.elf: $(BUILD)/tests/rqnt.o $(BUILD)/runtime/crt0.o $(BUILD)/runtime/htif.o $(BUILD)/runtime/syscalls.o $(BUILD)/libtflm.a $(LINK_SCRIPT)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(filter %.o %.a,$^) -o $@
 -include $(BUILD)/tests/rqnt.d

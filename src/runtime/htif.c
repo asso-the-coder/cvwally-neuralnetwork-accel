@@ -4,14 +4,20 @@ volatile uint64_t tohost __attribute__((section(".tohost"), aligned(64)));
 volatile uint64_t fromhost __attribute__((section(".tohost"), aligned(64)));
 
 void htif_putchar(int ch) {
+#ifndef CVW_TARGET_WALLY
     while (tohost != 0) {}
+#endif
     tohost = (UINT64_C(1) << 56) | (UINT64_C(1) << 48) | (uint8_t)ch;
     /* Console writes have no fromhost reply; consumption clears tohost. */
+#ifndef CVW_TARGET_WALLY
     while (tohost != 0) {}
+#endif
 }
 
 _Noreturn void htif_exit(int code) {
+#ifndef CVW_TARGET_WALLY
     while (tohost != 0) {}
+#endif
     tohost = ((uint64_t)(unsigned int)code << 1) | 1;
     for (;;) {}
 }
