@@ -9,8 +9,14 @@
 # files, scripts/synth_run.sh (as run_synth.sh), scripts/parse_synth.py and a MANIFEST. The
 # configurations are linted here.
 #
-# Cores (identical except for the feature flags; DTIM/IROM/boot ROM/uncore RAM trimmed to 512 bytes as in
-# Wally's own syn_* configurations, so memory is small and equal across cores and deltas are core logic):
+# Memory system for synthesis: the simulation config keeps code and data in core-internal IROM/DTIM with no
+# bus, but an IROM has no contents at synthesis time, so the instruction stream is constant and Design
+# Compiler removes the whole datapath (nothing reaches an output port). The synthesis cores therefore use
+# Wally's bus-only form (as its rv32e config): no IROM/DTIM/caches, instructions and data over the AHB
+# port, memory outside the synthesized core. The pipeline and our units are unchanged; only where fetches
+# and loads/stores go differs.
+#
+# Cores (identical except for the feature flags):
 #   syn_rv64imc_base  XQMAC_SUPPORTED = 0, HWLOOP_SUPPORTED = 0   baseline (B1c runs here)
 #   syn_rv64imc_x2    XQMAC_SUPPORTED = 1, HWLOOP_SUPPORTED = 0   qmac8 + rqnt (X1, X2)
 #   syn_rv64imc_x3    XQMAC_SUPPORTED = 1, HWLOOP_SUPPORTED = 1   + hardware loops (X3)
@@ -43,13 +49,17 @@ make_config() { # <name> <xqmac 0|1> <hwloop 0|1>
     mkdir -p "$dir"
     sed -e "s/^localparam logic XQMAC_SUPPORTED = 1;/localparam logic XQMAC_SUPPORTED = $2;/" \
         -e "s/^localparam logic HWLOOP_SUPPORTED = 1;/localparam logic HWLOOP_SUPPORTED = $3;/" \
-        -E -e "s/^(localparam logic \[63:0\] (DTIM|IROM|BOOTROM|UNCORE_RAM)_RANGE +=) 64'h[0-9A-Fa-f]+;/\1 64'h000001FF;/" \
+        -e "s/^localparam logic BUS_SUPPORTED = 0;/localparam logic BUS_SUPPORTED = 1;/" \
+        -e "s/^localparam logic DTIM_SUPPORTED = 1;/localparam logic DTIM_SUPPORTED = 0;/" \
+        -e "s/^localparam logic IROM_SUPPORTED = 1;/localparam logic IROM_SUPPORTED = 0;/" \
+        -e "s/^localparam logic UNCORE_RAM_SUPPORTED = 0;/localparam logic UNCORE_RAM_SUPPORTED = 1;/" \
         "$src_config" > "$dir/config.vh"
     # Every edit must have landed, or the cores would differ in more than their flags.
-    grep -q "^localparam logic XQMAC_SUPPORTED = $2;" "$dir/config.vh"
-    grep -q "^localparam logic HWLOOP_SUPPORTED = $3;" "$dir/config.vh"
-    [[ $(grep -cE "^localparam logic \[63:0\] (DTIM|IROM|BOOTROM|UNCORE_RAM)_RANGE += 64'h000001FF;" \
-        "$dir/config.vh") == 4 ]]
+    local want
+    for want in "XQMAC_SUPPORTED = $2" "HWLOOP_SUPPORTED = $3" 'BUS_SUPPORTED = 1' 'DTIM_SUPPORTED = 0' \
+        'IROM_SUPPORTED = 0' 'UNCORE_RAM_SUPPORTED = 1' 'ICACHE_SUPPORTED = 0' 'DCACHE_SUPPORTED = 0'; do
+        grep -q "^localparam logic $want;" "$dir/config.vh" || { echo "config edit failed: $want"; exit 1; }
+    done
 }
 make_config syn_rv64imc_base 0 0
 make_config syn_rv64imc_x2 1 0

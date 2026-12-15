@@ -7,7 +7,8 @@ there if it parses here (that mode must stay Python 3.6 compatible: no matplotli
 (core x target frequency) it reads Design Compiler's qor.rep, area.rep and power.rep:
   - timing: clock period, worst slack, critical-path length; Fmax estimate = 1000 / (period - slack)
   - area: total cell area and the area of the added units (qmac8, rqntpost, hwloop) and the main blocks
-  - power: dynamic and leakage (DC estimate, no switching activity), converted to mW / uW
+  - power: dynamic and leakage (DC estimate, default switching activity), converted to mW / uW;
+    informational only, left empty if the report format is not recognized
 Writes results/synth.csv (one row per run) and results/synth_summary.csv (one row per core):
   area compared at the lowest (most relaxed) target that every core meets, where no core is upsized to
   chase timing; area at the highest common met target is reported alongside; Fmax from each core's
@@ -47,6 +48,34 @@ def power(pattern, text, unit):
     return float(m.group(1)) * POWER_UNITS[m.group(2)] / POWER_UNITS[unit]
 
 
+def power_totals(text):
+    """(dynamic mW, leakage uW) of the top design, or ('', '') if the report has neither known form.
+
+    Older DC prints summary lines (Total Dynamic Power = ..., Cell Leakage Power = ...); newer DC
+    (report_power -hierarchy) prints a table whose first row is the top design, in the units it states
+    (Dynamic Power Units = 1uW, Leakage Power Units = 1pW). Power is informational here (default
+    switching activity, no SAIF), so an unrecognized report does not fail a run."""
+    try:
+        return (round(power(r'Total Dynamic Power', text, 'mW'), 6),
+                round(power(r'Cell Leakage Power', text, 'uW'), 6))
+    except ValueError:
+        pass
+    dyn_unit = re.search(r'Dynamic Power Units\s*=\s*([0-9.]+)\s*(pW|nW|uW|mW|W)\b', text)
+    leak_unit = re.search(r'Leakage Power Units\s*=\s*([0-9.]+)\s*(pW|nW|uW|mW|W)\b', text)
+    header = re.search(r'^Hierarchy\s+Power\s+Power\s+Power\s+Power\s+%\s*$\n-+\n(.*)$', text, re.M)
+    if not (dyn_unit and leak_unit and header):
+        return '', ''
+    fields = header.group(1).split()
+    try:
+        switch, internal, leak = (float(v) for v in fields[-5:-2])
+    except ValueError:
+        return '', ''
+    dyn_scale = float(dyn_unit.group(1)) * POWER_UNITS[dyn_unit.group(2)]
+    leak_scale = float(leak_unit.group(1)) * POWER_UNITS[leak_unit.group(2)]
+    return (round((switch + internal) * dyn_scale / POWER_UNITS['mW'], 6),
+            round(leak * leak_scale / POWER_UNITS['uW'], 6))
+
+
 def clock_group(qor):
     """The report_qor block of the 'clk' path group (the core clock)."""
     blocks = re.split(r"^\s*Timing Path Group '", qor, flags=re.M)[1:]
@@ -77,6 +106,7 @@ def parse_run(run, manifest):
     qor = (reports / 'qor.rep').read_text()
     area = (reports / 'area.rep').read_text()
     power_rep = (reports / 'power.rep').read_text()
+    dyn_mw, leak_uw = power_totals(power_rep)
     clk = clock_group(qor)
     period = number(r'Critical Path Clk Period:\s+(-?[0-9.]+)', clk)
     slack = number(r'Critical Path Slack:\s+(-?[0-9.]+)', clk)
@@ -86,8 +116,7 @@ def parse_run(run, manifest):
                cell_area_um2=number(r'^\s*Total cell area:\s+([0-9.]+)', area),
                combinational_area_um2=number(r'^\s*Combinational area:\s+([0-9.]+)', area),
                noncombinational_area_um2=number(r'^\s*Noncombinational area:\s+([0-9.]+)', area),
-               dynamic_power_mw=round(power(r'Total Dynamic Power', power_rep, 'mW'), 6),
-               leakage_power_uw=round(power(r'Cell Leakage Power', power_rep, 'uW'), 6))
+               dynamic_power_mw=dyn_mw, leakage_power_uw=leak_uw)
     units = unit_areas(area)
     for unit in UNITS:
         row[f'{unit}_area_um2'] = units.get(unit, 0.0 if unit in ('qmac8', 'rqntpost', 'hwloop') else '')

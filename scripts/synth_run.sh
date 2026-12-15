@@ -89,7 +89,8 @@ if hook not in lines:
     at = max(i for i in anchors if i < compile_at[0])
     lines[at:at] = [hook,
                     'set keep_cells [get_cells -hierarchical -quiet {qmac8 rqntpost hwloop}]',
-                    'if {[sizeof_collection $keep_cells] > 0} { set_ungroup $keep_cells false }']
+                    'if {[sizeof_collection $keep_cells] > 0} { set_ungroup $keep_cells false }',
+                    'echo "cvw-accel: kept hierarchy of [sizeof_collection $keep_cells] unit cells"']
     tcl.write_text('\n'.join(lines) + '\n')
 PY
 
