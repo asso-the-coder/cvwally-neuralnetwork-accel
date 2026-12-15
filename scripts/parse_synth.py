@@ -166,7 +166,12 @@ def summarize(rows):
     if not common:
         print('WARNING: no target is met by every core; area compared at the lowest target, '
               'which some cores miss (area_ref_met = False)')
-        common = [targets[0]]
+        # the lowest target every core has a run at (with --allow-partial a core may lack some)
+        present = [f for f in targets if all(any(r['core'] == c and r['target_mhz'] == f for r in rows)
+                                             for c in CORES)]
+        if not present:
+            raise ValueError('no target frequency has a run for every core')
+        common = [present[0]]
     ref_mhz, tight_mhz = common[0], common[-1]
     summary, base = [], None
     for core in CORES:

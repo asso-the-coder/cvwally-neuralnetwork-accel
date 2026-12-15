@@ -83,7 +83,10 @@ gen.write_text(text, encoding='utf-8')
 tcl = synth / 'scripts/synth.tcl'
 lines = tcl.read_text().splitlines()
 hook = '# cvw-accel: keep qmac8 / rqntpost / hwloop hierarchy for per-unit area'
-if hook not in lines:
+# Drop a hook left by an earlier version of this script (rerun in an already unpacked bundle), then
+# insert the current one: the hook lines are exactly the marker line and lines mentioning keep_cells.
+lines = [l for l in lines if l != hook and 'keep_cells' not in l]
+if True:
     anchors = [i for i, l in enumerate(lines) if l.strip() == 'if { $maxopt == 1 } {']
     compile_at = [i for i, l in enumerate(lines) if 'compile_ultra' in l and not l.lstrip().startswith('#')]
     at = max(i for i in anchors if i < compile_at[0])
