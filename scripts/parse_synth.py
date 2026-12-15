@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
 """Parse the workstation synthesis reports (scripts/synth_run.sh) into results/synth*.csv and a plot.
 
-Input: the synth_reports_*.tar.gz from the workstation (or its unpacked directory). The workstation
+Input: one or more synth_reports_*.tar.gz from the workstation (or their unpacked directories), all built
+from the same bundle (same repo and cvw commits) and covering different target frequencies. The workstation
 runner also calls `parse_synth.py --check-run RUN_DIR` on each finished run, so a run is only marked OK
 there if it parses here (that mode must stay Python 3.6 compatible: no matplotlib, no newer syntax). For every run
 (core x target frequency) it reads Design Compiler's qor.rep, area.rep and power.rep:
-  - timing: clock period, worst slack, critical-path length; Fmax estimate = 1000 / (period - slack)
+  - timing: clock period, worst slack, critical-path length and its start/end registers;
+    Fmax estimate = 1000 / (period - slack)
   - area: total cell area and the area of the added units (qmac8, rqntpost, hwloop) and the main blocks
   - power: dynamic and leakage (DC estimate, default switching activity), converted to mW / uW;
     informational only, left empty if the report format is not recognized
 Writes results/synth.csv (one row per run) and results/synth_summary.csv (one row per core):
   area compared at the lowest (most relaxed) target that every core meets, where no core is upsized to
-  chase timing; area at the highest common met target is reported alongside; Fmax from each core's
-  tightest run. A failed, incomplete or duplicated run stops the script unless --allow-partial is given.
+  chase timing; area at the highest common met target is reported alongside. Fmax is the best estimate
+  over all of a core's runs: Design Compiler's achieved critical path varies a lot from one target to
+  the next once timing is not met, so a single run is a poor estimate and the shortest path it reached
+  is the one the core can run at. A failed, incomplete or duplicated run stops the script unless
+  --allow-partial is given.
 """
 import argparse
 import csv
@@ -127,6 +132,13 @@ def sanity(row):
     return problems
 
 
+def path_ends(timing_rep):
+    """Start and end register of the reported critical path ('' if timing.rep has none)."""
+    start = re.search(r'^\s*Startpoint:\s+(\S+)', timing_rep, re.M)
+    end = re.search(r'^\s*Endpoint:\s+(\S+)', timing_rep, re.M)
+    return (start.group(1) if start else ''), (end.group(1) if end else '')
+
+
 def parse_run(run, manifest):
     m = RUN_DIR.search(run.name)
     if not m:
@@ -142,11 +154,12 @@ def parse_run(run, manifest):
     period = number(r'Critical Path Clk Period:\s+(-?[0-9.]+)', clk)
     slack = number(r'Critical Path Slack:\s+(-?[0-9.]+)', clk)
     fraction, edges = capture_fraction(timing_rep, period)
+    start, end = path_ends(timing_rep)
     # The critical path has fraction * period; it needs (fraction * period - slack), so the period at
     # which it just closes is period - slack / fraction (half-cycle paths count their slack twice).
     row = dict(core=m['core'], target_mhz=int(m['mhz']), period_ns=period, wns_ns=min(slack, 0.0),
                slack_ns=slack, critical_path_ns=number(r'Critical Path Length:\s+(-?[0-9.]+)', clk),
-               critical_path_edges=edges, met=slack >= 0,
+               critical_path_edges=edges, critical_path_start=start, critical_path_end=end, met=slack >= 0,
                fmax_est_mhz=round(1000.0 / (period - slack / fraction), 1),
                cell_area_um2=number(r'^\s*Total cell area:\s+([0-9.]+)', area),
                combinational_area_um2=number(r'^\s*Combinational area:\s+([0-9.]+)', area),
@@ -177,7 +190,7 @@ def summarize(rows):
     for core in CORES:
         runs = [r for r in rows if r['core'] == core]
         at_ref = next(r for r in runs if r['target_mhz'] == ref_mhz)
-        tightest = max(runs, key=lambda r: r['target_mhz'])
+        best = max(runs, key=lambda r: r['fmax_est_mhz'])
         at_tight = next(r for r in runs if r['target_mhz'] == tight_mhz)
         s = dict(core=core, area_ref_mhz=ref_mhz, area_ref_met=at_ref['met'],
                  cell_area_um2=at_ref['cell_area_um2'],
@@ -185,8 +198,9 @@ def summarize(rows):
                  qmac8_area_um2=at_ref['qmac8_area_um2'], rqntpost_area_um2=at_ref['rqntpost_area_um2'],
                  hwloop_area_um2=at_ref['hwloop_area_um2'],
                  max_met_mhz=max((r['target_mhz'] for r in runs if r['met']), default=''),
-                 fmax_est_mhz=tightest['fmax_est_mhz'], fmax_from_target_mhz=tightest['target_mhz'],
-                 critical_path_ns=tightest['critical_path_ns'],
+                 fmax_est_mhz=best['fmax_est_mhz'], fmax_from_target_mhz=best['target_mhz'],
+                 critical_path_ns=best['critical_path_ns'], critical_path_start=best['critical_path_start'],
+                 critical_path_end=best['critical_path_end'],
                  dynamic_power_mw_at_ref=at_ref['dynamic_power_mw'],
                  leakage_power_uw_at_ref=at_ref['leakage_power_uw'])
         if base is None:
@@ -214,7 +228,7 @@ def plot(summary, out):
     names = [labels[s['core']] for s in summary]
     for ax, key, unit, title in [
             (left, 'cell_area_um2', 'cell area (um$^2$)', f'Area at {summary[0]["area_ref_mhz"]} MHz'),
-            (right, 'fmax_est_mhz', 'MHz', 'Fmax estimate')]:
+            (right, 'fmax_est_mhz', 'MHz', 'Fmax estimate (best run)')]:
         bars = ax.bar(names, [s[key] for s in summary], color='#4C72B0')
         for bar, s in zip(bars, summary):
             pct = s['area_vs_base_pct' if key == 'cell_area_um2' else 'fmax_vs_base_pct']
@@ -242,7 +256,8 @@ def safe_extract(tar, dest):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('reports', type=Path, nargs='?', help='synth_reports_*.tar.gz or its unpacked directory')
+    parser.add_argument('reports', type=Path, nargs='*',
+                        help='synth_reports_*.tar.gz archives or their unpacked directories (same bundle)')
     parser.add_argument('--check-run', type=Path, metavar='RUN_DIR',
                         help='only check that one DC run directory parses (used on the workstation)')
     parser.add_argument('--allow-partial', action='store_true', help='parse what exists despite failed runs')
@@ -258,42 +273,52 @@ def main():
             raise SystemExit('report check failed: ' + '; '.join(problems))
         print('report check OK: {core} {target_mhz} MHz slack={slack_ns} ns area={cell_area_um2}'.format(**row))
         return
-    if args.reports is None:
+    if not args.reports:
         parser.error('reports is required')
+    rows, design = [], None
     with tempfile.TemporaryDirectory() as tmp:
-        top = args.reports
-        if top.is_file():
-            with tarfile.open(top) as tar:
-                safe_extract(tar, Path(tmp))
-            top = Path(tmp)
-        manifest = dict(line.split('=', 1) for line in (top / 'MANIFEST').read_text().splitlines()
-                        if '=' in line)
-        manifest = {k: manifest[k] for k in ('repo_commit', 'repo_dirty', 'cvw_commit', 'cvw_patch_sha256')}
-        statuses = list(top.glob('logs_*/status.txt'))
-        if len(statuses) != 1:
-            raise SystemExit(f'expected one logs_*/status.txt in the archive, found {len(statuses)}')
-        status = statuses[0].read_text()
-        if 'FAIL' in status and not args.allow_partial:
-            raise SystemExit('workstation reported failed runs:\n' + status)
-        runs = sorted(p.parent for p in top.glob('cvw/synthDC/runs/*/reports') if RUN_DIR.search(p.parent.name))
-        rows = []
-        for run in runs:
-            try:
-                row = parse_run(run, manifest)
-                problems = sanity(row)
-                if problems:
-                    raise ValueError('; '.join(problems))
-                rows.append(row)
-            except (OSError, ValueError) as e:
-                if not args.allow_partial:
-                    raise SystemExit(f'{run.name}: {e}')
-                print(f'skipped {run.name}: {e}')
+        for index, top in enumerate(args.reports):
+            if top.is_file():
+                with tarfile.open(top) as tar:
+                    dest = Path(tmp) / str(index)
+                    dest.mkdir()
+                    safe_extract(tar, dest)
+                top = dest
+            manifest = dict(line.split('=', 1) for line in (top / 'MANIFEST').read_text().splitlines()
+                            if '=' in line)
+            manifest = {k: manifest[k] for k in ('repo_commit', 'repo_dirty', 'cvw_commit', 'cvw_patch_sha256')}
+            # Runs from different bundles are different designs; only targets may differ between archives.
+            if design is None:
+                design = manifest
+            elif manifest != design:
+                raise SystemExit(f'{args.reports[index]} was built from another bundle: {manifest} vs {design}')
+            statuses = list(top.glob('logs_*/status.txt'))
+            if len(statuses) != 1:
+                raise SystemExit(f'expected one logs_*/status.txt in {args.reports[index]}, found {len(statuses)}')
+            status = statuses[0].read_text()
+            if 'FAIL' in status and not args.allow_partial:
+                raise SystemExit(f'workstation reported failed runs in {args.reports[index]}:\n' + status)
+            runs = sorted(p.parent for p in top.glob('cvw/synthDC/runs/*/reports')
+                          if RUN_DIR.search(p.parent.name))
+            if not runs:
+                raise SystemExit(f'no synthesis runs in {args.reports[index]}')
+            for run in runs:
+                try:
+                    row = parse_run(run, manifest)
+                    problems = sanity(row)
+                    if problems:
+                        raise ValueError('; '.join(problems))
+                    rows.append(row)
+                except (OSError, ValueError) as e:
+                    if not args.allow_partial:
+                        raise SystemExit(f'{run.name}: {e}')
+                    print(f'skipped {run.name}: {e}')
     if not rows:
         raise SystemExit('no synthesis runs found')
     pairs = [(r['core'], r['target_mhz']) for r in rows]
     duplicates = sorted({p for p in pairs if pairs.count(p) > 1})
     if duplicates:
-        raise SystemExit(f'more than one run for {duplicates}; the archive mixes attempts')
+        raise SystemExit(f'more than one run for {duplicates}; the archives overlap or mix attempts')
     rows.sort(key=lambda r: (CORES.index(r['core']), r['target_mhz']))
     expected = {(c, f) for c in CORES for f in {r['target_mhz'] for r in rows}}
     missing = expected - {(r['core'], r['target_mhz']) for r in rows}
@@ -307,7 +332,8 @@ def main():
     plot(summary, args.results / 'plots/synth_area_fmax.png')
     for s in summary:
         print(f"{s['core']:5} area@{s['area_ref_mhz']}MHz={s['cell_area_um2']:.0f}um2 ({s['area_vs_base_pct']:+.2f}%) "
-              f"fmax~{s['fmax_est_mhz']}MHz ({s['fmax_vs_base_pct']:+.2f}%) qmac8={s['qmac8_area_um2']} "
+              f"fmax~{s['fmax_est_mhz']}MHz@{s['fmax_from_target_mhz']} ({s['fmax_vs_base_pct']:+.2f}%) "
+              f"qmac8={s['qmac8_area_um2']} "
               f"rqntpost={s['rqntpost_area_um2']} hwloop={s['hwloop_area_um2']}")
 
 
