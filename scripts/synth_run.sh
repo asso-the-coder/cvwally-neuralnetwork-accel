@@ -3,7 +3,7 @@
 # Synthesizes the three cores with Design Compiler + SAED32 at each target frequency and packs the
 # reports into one tarball to copy back and parse with scripts/parse_synth.py.
 #
-#   ./run_synth.sh --site ee|nthucad [--freqs "400 700 1000 1300"] [--jobs 3] [--cores "base x2 x3"]
+#   ./run_synth.sh --site ee|nthucad [--freqs "150 250 400 600 900"] [--jobs 3] [--cores "base x2 x3"]
 #
 # Prerequisites (course setup): SAED32 set and dc_shell-xg-t on PATH (source your ~/.tcshrc settings,
 # then start bash). Python 3.6+. Safe to rerun: each run gets its own directory under cvw/synthDC/runs
@@ -11,7 +11,7 @@
 set -euo pipefail
 
 usage() { sed -n '2,8p' "$0"; exit 2; }
-site='' freqs='400 700 1000 1300' jobs=3 cores='base x2 x3'
+site='' freqs='150 250 400 600 900' jobs=3 cores='base x2 x3'
 while (( $# )); do
     case $1 in
         --site) site=$2; shift 2 ;;
@@ -88,7 +88,9 @@ if hook not in lines:
     compile_at = [i for i, l in enumerate(lines) if 'compile_ultra' in l and not l.lstrip().startswith('#')]
     at = max(i for i in anchors if i < compile_at[0])
     lines[at:at] = [hook,
-                    'set keep_cells [get_cells -hierarchical -quiet {qmac8 rqntpost hwloop}]',
+                    # by design name: instance names carry generate-block prefixes (bpred.hwlp.hwloop)
+                    'set keep_cells [get_cells -hierarchical -quiet -filter '
+                    '{ref_name =~ qmac8* || ref_name =~ rqntpost* || ref_name =~ hwloop*}]',
                     'if {[sizeof_collection $keep_cells] > 0} { set_ungroup $keep_cells false }',
                     'echo "cvw-accel: kept hierarchy of [sizeof_collection $keep_cells] unit cells"']
     tcl.write_text('\n'.join(lines) + '\n')

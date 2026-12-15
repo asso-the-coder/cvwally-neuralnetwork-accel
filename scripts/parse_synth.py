@@ -86,16 +86,45 @@ def clock_group(qor):
 
 
 def unit_areas(area_rep):
-    """Absolute total area of each kept hierarchy cell, by its last path component."""
+    """Absolute total area of each kept hierarchy cell, by its instance name.
+
+    DC prefixes instances inside generate blocks with the block names (ifu/bpred.hwlp.hwloop,
+    mdu.mdu), so the name is the last dot-separated part of the last path component."""
     areas = {}
     for line in area_rep.splitlines():
         m = re.match(r'^(\S+)\s+([0-9]+\.?[0-9]*)\s+([0-9]+\.?[0-9]*)\s', line)
         if not m:
             continue
-        leaf = m.group(1).split('/')[-1]
+        leaf = m.group(1).split('/')[-1].split('.')[-1]
         if leaf in UNITS and leaf not in areas:  # the outermost instance with that name
             areas[leaf] = float(m.group(2))
     return areas
+
+
+def capture_fraction(timing_rep, period):
+    """Fraction of the clock period the reported critical path has: 1 for rise-to-rise, 0.5 when it is
+    captured on the falling edge (Wally's register file writes on negedge clk). 1 if not recognized."""
+    edges = re.findall(r'^\s*clock clk \((rise|fall) edge\)\s+(-?[0-9.]+)', timing_rep, re.M)
+    if len(edges) < 2 or period <= 0:
+        return 1.0, ''
+    window = float(edges[1][1]) - float(edges[0][1])
+    return (round(window / period, 3) if window > 0 else 1.0), '{}-{}'.format(edges[0][0], edges[1][0])
+
+
+MIN_NONCOMB_UM2 = 10000.0  # the 31 x 64-bit register file alone is ~13,000 um2 of flops in SAED32
+
+
+def sanity(row):
+    """Reasons this run cannot be a complete core (a stripped datapath once synthesized to ~8,000 um2)."""
+    problems = []
+    if row['noncombinational_area_um2'] < MIN_NONCOMB_UM2:
+        problems.append('only {:.0f} um2 of sequential cells: datapath optimized away'.format(
+            row['noncombinational_area_um2']))
+    wanted = {'base': (), 'x2': ('qmac8', 'rqntpost'), 'x3': ('qmac8', 'rqntpost', 'hwloop')}[row['core']]
+    for unit in wanted:
+        if not row[unit + '_area_um2']:
+            problems.append('{} area is zero in {}'.format(unit, row['core']))
+    return problems
 
 
 def parse_run(run, manifest):
@@ -107,12 +136,18 @@ def parse_run(run, manifest):
     area = (reports / 'area.rep').read_text()
     power_rep = (reports / 'power.rep').read_text()
     dyn_mw, leak_uw = power_totals(power_rep)
+    timing_file = reports / 'timing.rep'
+    timing_rep = timing_file.read_text() if timing_file.exists() else ''
     clk = clock_group(qor)
     period = number(r'Critical Path Clk Period:\s+(-?[0-9.]+)', clk)
     slack = number(r'Critical Path Slack:\s+(-?[0-9.]+)', clk)
+    fraction, edges = capture_fraction(timing_rep, period)
+    # The critical path has fraction * period; it needs (fraction * period - slack), so the period at
+    # which it just closes is period - slack / fraction (half-cycle paths count their slack twice).
     row = dict(core=m['core'], target_mhz=int(m['mhz']), period_ns=period, wns_ns=min(slack, 0.0),
                slack_ns=slack, critical_path_ns=number(r'Critical Path Length:\s+(-?[0-9.]+)', clk),
-               met=slack >= 0, fmax_est_mhz=round(1000.0 / (period - slack), 1),
+               critical_path_edges=edges, met=slack >= 0,
+               fmax_est_mhz=round(1000.0 / (period - slack / fraction), 1),
                cell_area_um2=number(r'^\s*Total cell area:\s+([0-9.]+)', area),
                combinational_area_um2=number(r'^\s*Combinational area:\s+([0-9.]+)', area),
                noncombinational_area_um2=number(r'^\s*Noncombinational area:\s+([0-9.]+)', area),
@@ -127,8 +162,11 @@ def parse_run(run, manifest):
 def summarize(rows):
     common = [f for f in sorted({r['target_mhz'] for r in rows})
               if all(any(r['core'] == c and r['target_mhz'] == f and r['met'] for r in rows) for c in CORES)]
+    targets = sorted({r['target_mhz'] for r in rows})
     if not common:
-        raise ValueError('no target frequency is met by every core; rerun with lower --freqs')
+        print('WARNING: no target is met by every core; area compared at the lowest target, '
+              'which some cores miss (area_ref_met = False)')
+        common = [targets[0]]
     ref_mhz, tight_mhz = common[0], common[-1]
     summary, base = [], None
     for core in CORES:
@@ -136,7 +174,8 @@ def summarize(rows):
         at_ref = next(r for r in runs if r['target_mhz'] == ref_mhz)
         tightest = max(runs, key=lambda r: r['target_mhz'])
         at_tight = next(r for r in runs if r['target_mhz'] == tight_mhz)
-        s = dict(core=core, area_ref_mhz=ref_mhz, cell_area_um2=at_ref['cell_area_um2'],
+        s = dict(core=core, area_ref_mhz=ref_mhz, area_ref_met=at_ref['met'],
+                 cell_area_um2=at_ref['cell_area_um2'],
                  area_tight_mhz=tight_mhz, cell_area_tight_um2=at_tight['cell_area_um2'],
                  qmac8_area_um2=at_ref['qmac8_area_um2'], rqntpost_area_um2=at_ref['rqntpost_area_um2'],
                  hwloop_area_um2=at_ref['hwloop_area_um2'],
@@ -209,6 +248,9 @@ def main():
             row = parse_run(args.check_run, {})
         except (OSError, ValueError, TypeError) as e:
             raise SystemExit('report check failed: {}'.format(e))
+        problems = sanity(row)
+        if problems:
+            raise SystemExit('report check failed: ' + '; '.join(problems))
         print('report check OK: {core} {target_mhz} MHz slack={slack_ns} ns area={cell_area_um2}'.format(**row))
         return
     if args.reports is None:
@@ -232,7 +274,11 @@ def main():
         rows = []
         for run in runs:
             try:
-                rows.append(parse_run(run, manifest))
+                row = parse_run(run, manifest)
+                problems = sanity(row)
+                if problems:
+                    raise ValueError('; '.join(problems))
+                rows.append(row)
             except (OSError, ValueError) as e:
                 if not args.allow_partial:
                     raise SystemExit(f'{run.name}: {e}')
