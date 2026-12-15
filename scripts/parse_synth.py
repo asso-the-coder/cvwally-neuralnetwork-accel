@@ -284,14 +284,16 @@ def main():
                     dest.mkdir()
                     safe_extract(tar, dest)
                 top = dest
-            manifest = dict(line.split('=', 1) for line in (top / 'MANIFEST').read_text().splitlines()
-                            if '=' in line)
-            manifest = {k: manifest[k] for k in ('repo_commit', 'repo_dirty', 'cvw_commit', 'cvw_patch_sha256')}
-            # Runs from different bundles are different designs; only targets may differ between archives.
+            full = dict(line.split('=', 1) for line in (top / 'MANIFEST').read_text().splitlines() if '=' in line)
+            manifest = {k: full[k] for k in ('repo_commit', 'repo_dirty', 'cvw_commit', 'cvw_patch_sha256')}
+            # Runs from different bundles are different designs or flows (configs, course scripts);
+            # only the target frequencies may differ between archives.
+            bundle = {k: v for k, v in full.items() if k != 'created'}
             if design is None:
-                design = manifest
-            elif manifest != design:
-                raise SystemExit(f'{args.reports[index]} was built from another bundle: {manifest} vs {design}')
+                design = bundle
+            elif bundle != design:
+                changed = sorted(k for k in set(bundle) | set(design) if bundle.get(k) != design.get(k))
+                raise SystemExit(f'{args.reports[index]} was built from another bundle (differs in {changed})')
             statuses = list(top.glob('logs_*/status.txt'))
             if len(statuses) != 1:
                 raise SystemExit(f'expected one logs_*/status.txt in {args.reports[index]}, found {len(statuses)}')
@@ -302,6 +304,14 @@ def main():
                           if RUN_DIR.search(p.parent.name))
             if not runs:
                 raise SystemExit(f'no synthesis runs in {args.reports[index]}')
+            # Every run the workstation reported OK must be in the archive, or a whole target could
+            # vanish without a missing-run error (expected targets come from the parsed runs).
+            reported = {(m.group(1), int(m.group(2))) for m in
+                        re.finditer(r'^OK\s+syn_rv64imc_([a-z0-9]+)_(\d+)MHz\s*$', status, re.M)}
+            archived = {(m['core'], int(m['mhz'])) for m in (RUN_DIR.search(r.name) for r in runs)}
+            if reported - archived and not args.allow_partial:
+                raise SystemExit(f'runs reported OK but missing from {args.reports[index]}: '
+                                 f'{sorted(reported - archived)}')
             for run in runs:
                 try:
                     row = parse_run(run, manifest)
