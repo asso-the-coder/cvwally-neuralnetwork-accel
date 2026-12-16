@@ -199,6 +199,7 @@ def summarize(rows):
                  hwloop_area_um2=at_ref['hwloop_area_um2'],
                  max_met_mhz=max((r['target_mhz'] for r in runs if r['met']), default=''),
                  fmax_est_mhz=best['fmax_est_mhz'], fmax_from_target_mhz=best['target_mhz'],
+                 cell_area_at_fmax_um2=best['cell_area_um2'],
                  critical_path_ns=best['critical_path_ns'], critical_path_start=best['critical_path_start'],
                  critical_path_end=best['critical_path_end'],
                  dynamic_power_mw_at_ref=at_ref['dynamic_power_mw'],
