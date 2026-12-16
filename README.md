@@ -1,13 +1,23 @@
 # Quantized Neural-Network Acceleration on RV64IMC (CV-Wally)
 
 Architectural extensions for accelerating INT8 (W8A8) neural-network inference on a bare-metal
-RV64IMC RISC-V processor. The midterm phase evaluates them at the ISA level on Spike; the final phase
-implements them in CV-Wally RTL.
+RV64IMC RISC-V processor. They are evaluated at the ISA level on Spike (full model), implemented in the
+CV-Wally RTL (cycles on a real layer), and synthesized with Design Compiler and SAED32 (area, Fmax).
 
 **Workload:** EfficientNet-Lite0 INT8 (unmodified), TFLite Micro, bare-metal, no OS, no FP.
-**Extensions (Xqmac):** `qmac8` (8-lane INT8 dot product) and `rqnt` (one-instruction requantization).
-**Headline:** full-model inference goes from 23.76 G to 1.035 G retired instructions (**22.95× fewer**),
-bit-exact with the LiteRT reference interpreter.
+**Extensions:**
+- `qmac8`: 8-lane INT8 dot product (Xqmac)
+- `rqnt`: one-instruction requantization (Xqmac)
+- `lp.setup`: zero-overhead hardware loop (Xhwlp)
+
+**Headlines:**
+- **Spike, full model.** Retired instructions go from 23.76 G to 1.035 G with `qmac8` + `rqnt` (**22.95× fewer**)
+  and to 0.940 G with hardware loops (**25.29×**), bit-exact with the LiteRT reference interpreter.
+- **CV-Wally RTL, real 1×1 conv layer.** **7.06× fewer cycles** with `qmac8` + `rqnt` and **9.17×** with hardware
+  loops, against the best scalar RV64IMC code.
+- **Synthesis (SAED32).** Core area grows by **+7.3%** (`qmac8` + `rqnt`) and **+12.2%** (with hardware loops).
+  Execution time (cycles / Fmax) improves **6.22×** and **6.28×**, i.e. **5.51×** and **5.52× speedup per area**
+  (area of the netlist that reached that Fmax).
 
 | Document | Contents |
 |---|---|
@@ -24,10 +34,11 @@ bit-exact with the LiteRT reference interpreter.
 | `src/runtime/` | Bare-metal runtime: `crt0.S`, linker script, HTIF console/exit, `rdinstret` helpers |
 | `src/app/` | TFLite Micro application (op resolver, static arena, per-operator profiler) |
 | `src/kernels/` | Optimized kernels (1×1 conv, FC, depthwise) and `xqmac.h` (instruction wrappers + C fallbacks) |
-| `src/spike_ext/` | Spike extension library implementing `qmac8` and `rqnt` (+ disassembly) |
+| `src/spike_ext/` | Spike extension libraries: Xqmac (`qmac8`, `rqnt`) and Xhwlp (`lp.setup`), plus a Spike core patch for hardware loops |
+| `src/rtl/` | CV-Wally changes: `cvw.patch` (new units `qmac8.sv`, `rqntpost.sv`, `hwloop.sv` and their pipeline hooks) and the `rv64imc_xqmac` configuration |
 | `src/tests/` | Bare-metal runtime tests, instruction tests, kernel tests, microbenchmarks |
 | `scripts/` | Toolchain setup, model download/re-pack, golden models, test and benchmark drivers, analysis |
-| `experiments/` | Build configurations B0, B1a, B1b, B1c, X1, X2 (`order.txt` = run order) |
+| `experiments/` | Build configurations B0, B1a, B1b, B1c, X1, X2, X3 (`order.txt` = run order) |
 | `results/` | Generated CSVs, summaries and plots (never edited by hand) |
 
 ## Quick start
@@ -83,6 +94,33 @@ model URL + SHA256).
 
    Single config: `make -j8 CONFIG=x2 && scripts/check_model.py --config x2 --all && scripts/profile.py --config x2`.
 
+5. **CV-Wally RTL** (optional; about 1 hour the first time). Clones CV-Wally at a pinned commit, applies
+   `src/rtl/cvw.patch`, adds the `rv64imc_xqmac` configuration and builds the pinned Verilator:
+
+   ```bash
+   scripts/setup_wally.sh
+   ```
+
+   After this, `scripts/run_tests.sh` also runs the RTL checks. Every instruction test, the hardware-loop tests
+   and the microbenchmarks run on both Spike and the RTL, and must pass on both with identical retired
+   instructions. It also runs Verilator lint on our configuration, its base and a stock one. `scripts/run_all.sh`
+   then also runs `scripts/rtl_bench.py`: a real 1×1 conv layer slice (bit-exact with LiteRT) and the
+   microbenchmarks on the RTL, for B1c, X1, X2 and X3, giving cycles, CPI and speedup. `scripts/ppa.py` combines
+   those cycles with the synthesis results into execution time and speedup per area.
+
+6. **Synthesis** (Synopsys Design Compiler + SAED32; needs the course workstation). Three cores that differ only
+   in their feature flags (base, + `qmac8`/`rqnt`, + hardware loops) are built into one bundle, synthesized at a
+   sweep of target frequencies on the workstation, and the reports are parsed locally:
+
+   ```bash
+   scripts/synth_bundle.sh COURSE_DIR             # COURSE_DIR: the course synth.tcl and .synopsys_dc.setup
+   # on the workstation, in the unpacked bundle:  ./run_synth.sh --site ee --freqs "60 80 100 120 140"
+   scripts/parse_synth.py synth_reports_*.tar.gz  # one or more archives of the same bundle
+   ```
+
+   The course files are passed by path and never copied into this repository. The parsed results are committed
+   in `results/synth*.csv`.
+
 Every program runs bare-metal on `spike --isa=rv64imc` (no proxy kernel). The X configs add
 `--extlib=libxqmac.so --extension=xqmac`. Retired instructions are measured with `rdinstret` around
 `Invoke()` only. They are ISA-level counts, not cycle estimates. A config's numbers are written only if
@@ -102,6 +140,7 @@ Total MACs = 385,187,552 (computed from the model graph). The two random inputs 
 | B1c | B1b + input offset folded into bias (1×1 conv, FC) | 3,393,991,551 | 8.81 | 7.00 | 1.20 |
 | X1 | B1c + `qmac8` in 1×1 conv and FC | 1,333,373,407 | 3.46 | 17.82 | 2.55 |
 | X2 | X1 + `rqnt` in 1×1 conv, FC and depthwise | 1,035,349,510 | 2.69 | 22.95 | 1.29 |
+| X3 | X2 + hardware loops in 1×1 conv, FC and depthwise | 939,570,926 | 2.44 | 25.29 | 1.10 |
 
 Per-operator instructions per MAC, memory traffic and code size:
 
@@ -113,6 +152,7 @@ Per-operator instructions per MAC, memory traffic and code size:
 | B1c | 7.75 | 14.17 | 22.79 | 7.05 | 2.28 | 0.0% | 87,460 |
 | X1 | 1.69 | 14.17 | 22.79 | 0.93 | 0.74 | 3.1% | 87,820 |
 | X2 | 1.13 | 11.02 | 22.79 | 0.89 | 0.65 | 4.5% | 88,696 |
+| X3 | 0.99 | 9.59 | 22.79 | 0.76 | 0.68 | 6.2% | 88,772 |
 
 Microbenchmarks (`results/microbench.csv`, 1,280 elements):
 
@@ -122,6 +162,37 @@ Microbenchmarks (`results/microbench.csv`, 1,280 elements):
 | Requantization | 52.19 instr/output | 8.01 instr/output (`rqnt`) |
 
 ![Retired instructions per config](results/plots/configs_instret.png)
+
+### CV-Wally RTL and synthesis
+
+Real 1×1 conv layer slice (4 output pixels, 301,056 MACs, real weights and requantization parameters, output
+bit-exact with LiteRT) on the CV-Wally RTL (`results/rtl_kernels.csv`). Each config runs on the smallest
+synthesized core that has its instructions (`results/ppa.csv`):
+
+| Config | Core | Cycles | CPI | Cycle speedup | Fmax (MHz) | Time (µs) | Time speedup | Area vs base | Speedup / area |
+|---|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| B1c | base | 3,206,926 | 1.41 | 1.00 | 107.9 | 29,721 | 1.00 | 1.000 | 1.00 |
+| X1 | + `qmac8`/`rqnt` | 602,320 | 1.35 | 5.32 | 95.1 | 6,334 | 4.69 | 1.128 | 4.16 |
+| X2 | + `qmac8`/`rqnt` | 454,485 | 1.42 | 7.06 | 95.1 | 4,779 | 6.22 | 1.128 | 5.51 |
+| X3 | + hardware loops | 349,651 | 1.25 | 9.17 | 73.9 | 4,731 | 6.28 | 1.138 | 5.52 |
+
+Area vs base is the area of the netlist that reached the Fmax, so time and area describe the same design. The
+logic cost alone, compared at a relaxed 60 MHz target, is +7.3% and +12.2% (below).
+
+Synthesis (`results/synth_summary.csv`; Design Compiler 2025.06, SAED32 RVT, 15 target frequencies per core):
+
+| Core | Cell area (µm², at 60 MHz) | Added units (µm²) | Fmax (MHz, best run) |
+|---|--:|---|--:|
+| base | 106,245 | – | 107.9 |
+| + `qmac8`, `rqnt` | 114,049 (+7.35%) | `qmac8` 3,659; `rqnt` post-processing 2,124 | 95.1 |
+| + hardware loops | 119,177 (+12.17%) | + `hwloop` 4,638 | 73.9 |
+
+No core met timing at any target, so Fmax is taken from each core's fastest run. In all three cores the critical
+path is the same baseline path: operand forwarding into the 64-bit multiplier
+(see [EXPERIMENTS.md](EXPERIMENTS.md#9-synthesis-area-and-fmax)).
+
+![RTL kernel cycles](results/plots/rtl_kernel_cycles.png)
+![Synthesis area and Fmax](results/plots/synth_area_fmax.png)
 
 ## Slides
 

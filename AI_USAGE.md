@@ -10,7 +10,8 @@ each choice are documented in [DESIGN.md](DESIGN.md).
 **What the AI tools did.**
 - Helped analyze profiles, discuss design alternatives, and review the author's reasoning.
 - Wrote much of the implementation from written task specifications: build scripts, bare-metal runtime glue,
-  kernels, the Spike extension, test harnesses and analysis scripts.
+  kernels, the Spike extensions, the CV-Wally RTL changes, test harnesses, the synthesis flow scripts and the
+  analysis scripts.
 - Drafted parts of the documentation.
 
 **How correctness was ensured.**
@@ -19,5 +20,7 @@ each choice are documented in [DESIGN.md](DESIGN.md).
   - directed and randomized instruction tests
   - kernel tests bit-exact against TFLite Micro reference kernels
   - full-model bit-exact checks against the LiteRT reference interpreter
+  - the same instruction, hazard and hardware-loop tests on the CV-Wally RTL, with retired-instruction counts
+    equal to Spike's, and Verilator lint
 - Tests were never weakened to make code pass.
 - All reported numbers are produced by the scripts in `scripts/` and are reproducible from a clean clone.
