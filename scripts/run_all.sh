@@ -55,6 +55,13 @@ cat results/configs.md
 source scripts/env.sh
 if [[ -x "$TOOLS_DIR/verilator/bin/verilator" && -f "$WALLY/config/rv64imc_xqmac/config.vh" ]]; then
     python3 scripts/rtl_bench.py
+    # Execution time and speedup per area: RTL cycles with the committed synthesis results
+    # (results/synth_summary.csv, from scripts/parse_synth.py on the workstation reports).
+    if [[ -f results/synth_summary.csv ]]; then
+        python3 scripts/ppa.py
+    else
+        echo 'SKIP: speedup per area (no results/synth_summary.csv)'
+    fi
 else
     echo 'SKIP: RTL benchmark (run scripts/setup_wally.sh to install CV-Wally and Verilator)'
 fi
