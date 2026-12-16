@@ -8,7 +8,7 @@ the rationale behind each configuration.
 
 | Item | How |
 |---|---|
-| Platform | Spike (pinned commit), `--isa=rv64imc`, bare-metal (no proxy kernel); X configs add the Xqmac extension library |
+| Platform | Spike (pinned commit), `--isa=rv64imc`, bare-metal (no proxy kernel); X configs add the Xqmac extension library, and X3 also the Xhwlp extension |
 | Workload | EfficientNet-Lite0 INT8, full model, one inference; three fixed inputs (a photograph and two seeded random images) |
 | Headline metric | Dynamic (retired) instructions around `Invoke()`, read with `rdinstret` |
 | Per-operator counts | `rdinstret` around each operator, in a separate profiling build. The per-operator sum matches the unprofiled headline to within 0.0002% |
@@ -96,7 +96,7 @@ Per operator (instr/MAC):
 - **X2: bottlenecks 2 and 3.**
   - Requantization goes from 52.2 to 8.0 instr/output (microbench, which includes loads and stores). Inside that,
     a scalar chain of about 44 instructions per output becomes one `rqnt`.
-  - All 49 requantizing layers use `rqnt`.
+  - All 49 layers on optimized kernels use `rqnt` (only the stem conv, on the reference kernel, does not).
   - Depthwise drops from 14.2 to 11.0 and 1×1 conv from 1.69 to 1.13 instr/MAC.
   - The measured X1→X2 saving (298 M instructions) agrees with the bottleneck-2 estimate (≈ 6.34 M outputs ×
     44 saved).
@@ -122,7 +122,8 @@ Per operator (instr/MAC):
 | ADD and others | 2.5% | – |
 
 The work is now spread evenly over three operator types:
-- 1×1 conv is close to the 0.875 instr/MAC floor of a load-load-MAC-add loop. Going further needs fewer loads or
+- 1×1 conv is close to the 0.875 instr/MAC of its 7-instruction inner loop (section 5). Going further needs fewer
+  loads or
   less loop overhead per MAC, e.g. register blocking, post-increment loads or hardware loops (final-phase extension
   candidates).
 - Depthwise is limited by its scalar MAC loop and by per-output overhead.
@@ -147,28 +148,31 @@ X3 = X2 + `lp.setup` in the 1×1 conv, FC and depthwise inner loops.
 
 - 12.2 M `lp.setup` per inference, most of them for the short depthwise loops (3 or 5 taps). One setup instruction
   replaces the per-iteration counter update and branch, so it pays off even at 3 iterations.
-- The 1×1 conv loop becomes `ld, ld, qmac8, add` with no loop control: 0.99 instr/MAC, against a floor of 0.5 for
-  this loop (4 instructions per 8 MACs) plus requantization and setup.
+- The 1×1 conv inner loop loses its branch: 6 instructions per 8 MACs (two loads, `qmac8`, the accumulate and two
+  pointer updates), i.e. 0.75 instr/MAC. With requantization and setup, 1×1 conv is 0.99 instr/MAC.
 - Linked code grows by 76 bytes (88,696 → 88,772).
-- On Spike the instruction saving is modest (1.10×). The larger effect is on cycles, because each removed branch
-  was also a mispredict on the RTL (section 8).
+- On Spike the instruction saving is modest (1.10×). The larger effect is on cycles, because on the RTL almost
+  every loop branch was taken and each taken branch flushes two instructions (section 8).
 
 ## 8. CV-Wally RTL: kernel cycles
 
 All four configurations run a real 1×1 conv layer slice on the CV-Wally RTL (Verilator): 4 output pixels,
 301,056 MACs, the layer's real weights and requantization parameters. The output is bit-exact with LiteRT, and the
 retired-instruction count equals Spike's for the same ELF. Cycles and branch counts come from Wally's
-hardware performance counters (`results/rtl_kernels.csv`).
+hardware performance counters (`results/rtl_kernels.csv`). This configuration has no branch predictor:
+branches resolve in Execute, and every taken branch or jump redirects fetch and flushes two instructions.
+"Redirects" is Wally's branch-misprediction counter, which in this configuration counts those redirects.
 
-| Config | Instructions | Cycles | CPI | MAC/cycle | Branches | Mispredicts | Cycle speedup |
+| Config | Instructions | Cycles | CPI | MAC/cycle | Branches | Redirects | Cycle speedup |
 |---|--:|--:|--:|--:|--:|--:|--:|
 | B1c | 2,276,850 | 3,206,926 | 1.41 | 0.094 | 322,566 | 314,503 | 1.00 |
 | X1 | 446,394 | 602,320 | 1.35 | 0.500 | 64,519 | 59,143 | 5.32 |
 | X2 | 320,073 | 454,485 | 1.42 | 0.662 | 51,080 | 45,697 | 7.06 |
 | X3 | 279,750 | 349,651 | 1.25 | 0.861 | 10,760 | 10,753 | **9.17** |
 
-- **Wally mispredicts our loop branch almost every time** (97.5% in B1c). Each mispredict costs about two cycles,
-  which is most of the gap between CPI 1 and the measured 1.35–1.42.
+- **Almost every branch redirects** (314,503 redirects for 322,566 branches in B1c): the kernels' branches are
+  mostly loop back-edges, which are taken. At about two cycles each, redirects explain most of the gap between
+  CPI 1 and the measured 1.35–1.42.
 - **X3 removes the loop branch, not just an instruction.** X2 → X3 retires 12.6% fewer instructions but needs
   23.1% fewer cycles, and CPI drops from 1.42 to 1.25. The remaining branches are the outer loops.
 - `rqnt` has the multiplier's latency, so a dependent instruction right after it stalls. This is one reason X2's CPI
@@ -200,7 +204,8 @@ multiplier 2,124 µm², `hwloop` 4,638 µm². The rest of each difference is the
 fields the units add.
 
 **Timing.** No core met timing at any target. The critical path Design Compiler reached varied by up to 2× between
-neighbouring targets for the same core (base: 9.2 ns to 17.7 ns), so Fmax is each core's best run over all 15:
+neighbouring targets for the same core (base: 9.2 ns at 200 MHz, 17.7 ns at 225 MHz), so Fmax is each core's
+best run over all 15:
 
 | Core | Three shortest critical paths (ns) | Critical path (best run) |
 |---|---|---|
@@ -208,11 +213,13 @@ neighbouring targets for the same core (base: 9.2 ns to 17.7 ns), so Fmax is eac
 | + `qmac8`, `rqnt` | 10.49, 12.09, 13.07 | operand forwarding → multiplier partial products |
 | + hardware loops | 13.52, 13.77, 14.21 | operand forwarding → multiplier partial products |
 
-Almost every run of every core starts its critical path at the operand-forwarding registers. In the X cores it
-almost always ends in the first (partial-product) stage of Wally's 64×64 multiplier, and so do the base core's
-runs between 80 and 150 MHz. The other base runs end in the fetch stage. In the X cores, `rqnt`'s operand selection
-sits in front of that multiplier, which plausibly explains part of their Fmax loss. The hardware-loop core is
-consistently slower than the X2 core over 15 runs, although its critical path is not in the loop logic. The
+In the X cores the critical path almost always runs from the operand-forwarding registers into the first
+(partial-product) stage of Wally's 64×64 multiplier. In the base core it does so between 80 and 150 MHz; its
+other runs end in the fetch stage (225–900 MHz), a performance counter (175 and 200 MHz) or the divider
+(60 MHz). In all three cores the 60 MHz run is limited by the divider. In the X cores, `rqnt`'s operand selection
+sits in front of that multiplier, which plausibly explains part of their Fmax loss. The hardware-loop core's best run is slower than the X2 core's (13.5 ns vs 10.5 ns), although its critical path is
+not in the loop logic. Run by run the two are close (X3 slower at 8 of the 15 targets), so part of the gap is
+Design Compiler's run-to-run variation. The
 added fetch logic changes how Design Compiler optimizes the whole core, so the difference is reported as
 measured, not attributed to one path. Power was not part of the evaluation (Design Compiler's estimate uses default
 switching activity) and is left out.
@@ -235,8 +242,8 @@ time and area describe the same design.
 
 - **`qmac8` + `rqnt` are clearly worth their cost:** 6.2× faster for 7–13% more area (logic alone, or the full
   netlist at its Fmax). Fmax drops by 12%, but cycles drop by 7×.
-- **Hardware loops save cycles but not time on this core.** They cut cycles by another 23%, but the X3 core's lower
-  Fmax cancels almost all of it (6.28× vs 6.22×), and speedup per area stays the same (5.52× vs 5.51×). On a core
+- **Hardware loops save cycles but little time on this core.** They cut cycles by another 23%, but the X3 core's
+  lower Fmax cancels almost all of it: 1% less time than X2 (6.28× vs 6.22×), and speedup per area stays the same (5.52× vs 5.51×). On a core
   where the hardware loop does not lower Fmax, X3 would be 9.17 / 7.06 = 1.30× faster than X2.
 
 ## 11. Correctness
@@ -244,9 +251,9 @@ time and area describe the same design.
 Every configuration, including X3, is bit-exact with LiteRT `BUILTIN_REF` on all three inputs (0 differing output
 bytes; the photograph is classified as class 652 by every config).
 - `qmac8` and `rqnt` pass their directed and 10,000-vector random tests against the Python golden models on Spike,
-  as do their C fallbacks. The same tests pass on the RTL with the same retired-instruction counts.
-- The hardware-loop directed tests pass on Spike and on the RTL.
+  as do their C fallbacks. The same tests, and the pipeline-hazard tests, pass on the RTL.
+- The hardware-loop directed tests pass on Spike and on the RTL with identical retired-instruction counts.
 - `qmac8` and `rqnt` trap as illegal instructions on plain RV64IMC, and `lp.setup` traps without the hardware-loop
   extension. Its reserved encodings trap with it.
 - The optimized kernels match the TFLM reference kernels on every real layer shape.
-- No F/D/A/V instruction appears in any ELF.
+- No F/D/A/V instruction appears in the model, kernel, microbenchmark or instruction-test ELFs.

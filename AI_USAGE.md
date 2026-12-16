@@ -20,7 +20,7 @@ each choice are documented in [DESIGN.md](DESIGN.md).
   - directed and randomized instruction tests
   - kernel tests bit-exact against TFLite Micro reference kernels
   - full-model bit-exact checks against the LiteRT reference interpreter
-  - the same instruction, hazard and hardware-loop tests on the CV-Wally RTL, with retired-instruction counts
-    equal to Spike's, and Verilator lint
+  - the same instruction, hazard and hardware-loop tests on the CV-Wally RTL (with retired-instruction counts
+    equal to Spike's wherever a region is measured), and Verilator lint
 - Tests were never weakened to make code pass.
 - All reported numbers are produced by the scripts in `scripts/` and are reproducible from a clean clone.

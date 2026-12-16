@@ -71,7 +71,8 @@ model URL + SHA256).
      each), and the C fallbacks
    - `qmac8`/`rqnt` trap as illegal instructions on plain `--isa=rv64imc`
    - optimized kernels bit-exact against the TFLM reference kernels on every real layer shape
-   - an objdump scan proving that no F/D/A/V instructions exist in any ELF
+   - an objdump scan proving that no F/D/A/V instructions exist in the model, kernel, microbenchmark and
+     instruction-test ELFs
    - the full model for every config, bit-exact against LiteRT `BUILTIN_REF`
 
    ```bash
@@ -101,9 +102,9 @@ model URL + SHA256).
    scripts/setup_wally.sh
    ```
 
-   After this, `scripts/run_tests.sh` also runs the RTL checks. Every instruction test, the hardware-loop tests
-   and the microbenchmarks run on both Spike and the RTL, and must pass on both with identical retired
-   instructions. It also runs Verilator lint on our configuration, its base and a stock one. `scripts/run_all.sh`
+   After this, `scripts/run_tests.sh` also runs the RTL checks. The instruction and hazard tests, the hardware-loop
+   tests and the microbenchmarks run on both Spike and the RTL and must pass on both. Where a program measures a
+   region, the retired-instruction counts must also be identical. It also runs Verilator lint on our configuration, its base and a stock one. `scripts/run_all.sh`
    then also runs `scripts/rtl_bench.py`: a real 1×1 conv layer slice (bit-exact with LiteRT) and the
    microbenchmarks on the RTL, for B1c, X1, X2 and X3, giving cycles, CPI and speedup. `scripts/ppa.py` combines
    those cycles with the synthesis results into execution time and speedup per area.
@@ -122,9 +123,10 @@ model URL + SHA256).
    in `results/synth*.csv`.
 
 Every program runs bare-metal on `spike --isa=rv64imc` (no proxy kernel). The X configs add
-`--extlib=libxqmac.so --extension=xqmac`. Retired instructions are measured with `rdinstret` around
+`--extlib=libxqmac.so --extension=xqmac`, and X3 also the hardware-loop extension (`xhwlp`). Retired instructions are measured with `rdinstret` around
 `Invoke()` only. They are ISA-level counts, not cycle estimates. A config's numbers are written only if
-its bit-exact check passed in the same run. Each result row records the git commit, dirty flag and tool pins.
+its bit-exact check passed in the same run. The result files record the git commit and dirty flag, and the
+detailed ones also the tool pins.
 
 ## Expected results
 
@@ -187,8 +189,8 @@ Synthesis (`results/synth_summary.csv`; Design Compiler 2025.06, SAED32 RVT, 15 
 | + `qmac8`, `rqnt` | 114,049 (+7.35%) | `qmac8` 3,659; `rqnt` post-processing 2,124 | 95.1 |
 | + hardware loops | 119,177 (+12.17%) | + `hwloop` 4,638 | 73.9 |
 
-No core met timing at any target, so Fmax is taken from each core's fastest run. In all three cores the critical
-path is the same baseline path: operand forwarding into the 64-bit multiplier
+No core met timing at any target, so Fmax is taken from each core's fastest run. The X cores' critical path is a
+baseline path, operand forwarding into the 64-bit multiplier, which `rqnt`'s operand selection lengthens
 (see [EXPERIMENTS.md](EXPERIMENTS.md#9-synthesis-area-and-fmax)).
 
 ![RTL kernel cycles](results/plots/rtl_kernel_cycles.png)

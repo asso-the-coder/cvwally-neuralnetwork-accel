@@ -2,8 +2,9 @@
 
 Design constraint: every instruction is an ordinary R-type instruction with two source registers and one
 destination. Nothing is added to the register file or architectural state (no extra ports, CSRs or hidden
-accumulators), so in a pipeline each instruction is a new function unit in the execute stage, and decode,
-hazard and forwarding logic stay as for any other ALU op.
+accumulators), so in a pipeline each instruction is a new function unit fed like any R-type instruction: decode
+only recognizes the new encodings, and hazard and forwarding logic treat `qmac8` like an ALU op and `rqnt` like
+`mul`.
 
 ## qmac8: packed INT8 dot product
 

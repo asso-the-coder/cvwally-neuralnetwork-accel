@@ -61,8 +61,9 @@ B1c also prepares for `qmac8`. Without the folding, (x + o) spans 0…255 and do
 ### Design constraint
 The professor's guidance for this project: leave the register file and the rest of the core as-is. So both
 instructions are **standard R-type: two source registers, one destination, no new architectural state, no CSRs.**
-To the pipeline they look like an `add`. All new logic sits in the execute stage, and decode, hazards, forwarding
-and writeback are unchanged. This also keeps the final-phase RTL small. Both use the custom-0 opcode (`0x0B`):
+To the pipeline they behave like ordinary register-to-register instructions: decode only needs to recognize
+the new encodings, and forwarding, hazards and writeback work as for `add` (`qmac8`) or `mul` (`rqnt`). This
+also keeps the final-phase RTL small (section 7). Both use the custom-0 opcode (`0x0B`):
 `qmac8` funct3 = 0, `rqnt` funct3 = 1. They are emitted from C with `.insn r` inline assembly. Every wrapper has a
 pure-C fallback with identical semantics, and the fallbacks are tested against the same golden vectors.
 
@@ -101,8 +102,8 @@ Decisions:
   64-bit word per output channel (built once at setup, 168 KB in total for the model) costs one load per output.
 - **Bias add stays a separate `add`.** Adding the bias inside `rqnt` would need a third source register. The cost is
   one instruction per output.
-- **Where it is used.** 1×1 conv, FC and depthwise. After `qmac8`, depthwise became the largest cost, and it
-  requantizes after only 9 or 25 MACs per output, so it benefits most (Amdahl's law).
+- **Where it is used.** 1×1 conv, FC and depthwise. After `qmac8`, depthwise is 37% of instructions (1×1 conv
+  43%), and it requantizes after only 9 or 25 MACs per output, so it saves the most per MAC (14.2 → 11.0 instr/MAC).
 - **Reserved encodings.** Shift values outside −31…30 are reserved, which keeps the hardware shifter bounded. All
   layers of this model fall inside the range. The kernels check every layer's shift at setup and fall back to the
   scalar path if one does not.
@@ -120,17 +121,17 @@ register/CSR. Hardware loops became the final-phase extension (section 6).
 | ISA isolation | Each custom instruction traps as illegal on plain `--isa=rv64imc` |
 | Kernel | Each optimized kernel is bit-exact against the TFLM reference kernel on every real layer shape of the model |
 | Full model | All 1,000 output bytes are bit-exact against LiteRT `BUILTIN_REF` on three fixed inputs, for every configuration |
-| No FP | An objdump scan of every ELF finds no F/D/A/V instructions |
+| No FP | An objdump scan of the model, kernel, microbenchmark and instruction-test ELFs finds no F/D/A/V instructions |
 
 ## 6. Extension: hardware loops (`lp.setup`, config X3)
 
 **Why this extension.** After X2, the time is spread over 1×1 conv (37%), depthwise (37%) and the stem conv
 (24%). Branches are 14.6% of instructions, and much of the ALU share is loop counters. Of the course's extension
-options, hardware loops remove the counter update and the branch from every inner loop, change only the fetch
+options, hardware loops remove the counter update and the branch from every inner loop, change mostly the fetch
 stage (not the register file or the memory system), and help most where loops are short, as in depthwise. On the
-RTL there is a second reason: Wally's branch predictor mispredicts our kernel's loop branch on ~97% of iterations
-(314,503 of 322,566 branches in the B1c layer slice, read from the hardware performance counters), at about two
-cycles each.
+RTL there is a second reason. The configuration has no branch predictor (Wally's rv64i base, and the hardware loop
+requires none), so every taken branch redirects fetch from Execute and flushes two instructions. In the B1c
+layer slice, 314,503 of 322,566 branches (97.5%) caused such a redirect (hardware performance counters).
 
 **Semantics** ([docs/isa_xqmac.md](docs/isa_xqmac.md#lpsetup-hardware-loop-xhwlp)): `lp.setup rs1, body_len`
 repeats the next `body_len` bytes `rs1` times. One loop level, no architectural state visible to software.
@@ -142,8 +143,9 @@ repeats the next `body_len` bytes `rs1` times. One loop level, no architectural 
 | Body must not contain branches, jumps or traps (reserved) | Precise handling of traps inside the body | Bare-metal with interrupts off; no loop state needs saving or restoring, and no state is speculative |
 | Redirect in the fetch stage | Redirect from Execute through the branch-mispredict path | The Execute version keeps a 2-cycle bubble on every iteration; the fetch version jumps back with no bubble |
 
-**RTL (`hwloop.sv` in the IFU).** `lp.setup` writes the loop start, end and count when it reaches Execute and
-refetches the next instruction once. From then on the IFU compares each fetched instruction's end address
+**RTL (`hwloop.sv` in the IFU).** `lp.setup` is decoded like any instruction. When it reaches Execute it writes
+the loop start, end and count, and redirects fetch once through the existing Execute redirect path (flushing
+Decode and Execute), so the body is fetched with the loop armed. From then on the IFU compares each fetched instruction's end address
 with the loop end. When they match and the count is above one, the next fetch address is the loop start and the
 count decrements, only when fetch actually advances (not during stalls). The cost is one refetch per loop entry,
 not per iteration.
@@ -156,8 +158,8 @@ On Spike, hardware loops are a patch to Spike's fetch loop plus an extension lib
 
 **Base configuration (`src/rtl/config/rv64imc_xqmac`).** Wally's 64-bit configuration with tightly integrated
 memories (instruction ROM and data memory inside the core, no caches), as the course recommends, with the M and
-C extensions and the cycle/instret/performance counters switched on. The memory system and the branch predictor
-are Wally's own; only the feature flags `XQMAC_SUPPORTED` and `HWLOOP_SUPPORTED` add our logic. CV-Wally and
+C extensions and the cycle/instret/performance counters switched on. The memory system is Wally's own, and
+like Wally's rv64i base the configuration has no branch predictor (branches resolve in Execute); only the feature flags `XQMAC_SUPPORTED` and `HWLOOP_SUPPORTED` add our logic. CV-Wally and
 Verilator are cloned at pinned commits by `scripts/setup_wally.sh`, and our changes are one patch
 (`src/rtl/cvw.patch`), never a copy of Wally.
 
@@ -167,11 +169,14 @@ Verilator are cloned at pinned commits by `scripts/setup_wally.sh`, and our chan
 | `rqnt` | Wally's multiplier (MDU) | Operands are muxed into the existing two-stage multiplier in Execute; rounding, shift, zero point and clamp (`rqntpost.sv`) run after the product in Memory. Same latency as `mul`, so hazard handling is unchanged | A dedicated 64-bit multiplier (about the size of Wally's) or a single-cycle unit in the ALU (long path) |
 | `lp.setup` | Fetch stage (IFU) | See section 6 | – |
 
-Decode, forwarding and writeback treat `qmac8` and `rqnt` like any R-type result, so the register file and the
-hazard unit are untouched.
+The patch adds decode for the new encodings and the control signals that steer them (the `qmac8` result into the
+Execute result mux, the `rqnt` operands into the multiplier, the `rqntpost` result into the Memory-stage result).
+Forwarding and writeback treat both like any R-type result, and the register file and the hazard unit are
+untouched.
 
-**Verification on the RTL.** The same bare-metal test programs run on Spike and on the RTL (Verilator), and must
-pass on both with identical retired-instruction counts in every measured region:
+**Verification on the RTL.** The same bare-metal test programs run on Spike and on the RTL (Verilator) and must
+pass on both. Where a program measures a region (hardware-loop tests, microbenchmarks, the scalar counter test, the
+kernel benchmark), the retired-instruction counts must also be identical:
 - the `qmac8`/`rqnt` directed and 10,000-vector random tests;
 - hazard tests: back-to-back dependent `qmac8`/`rqnt` in every order, a load followed by a dependent `qmac8`,
   `rqnt` sharing the multiplier with `mul`, and an `rqnt` squashed behind a taken branch;
@@ -208,11 +213,12 @@ configuration, its base and a stock Wally configuration (defaults unchanged).
 
 ## 9. Next bottlenecks and future work
 
-- **The multiplier path limits the clock.** Every core's critical path runs from operand forwarding into the
-  first (partial-product) stage of Wally's 64×64 multiplier. `rqnt` adds an operand mux in front of it. Moving the `rqnt` operand
+- **The multiplier path limits the clock.** In the X cores, and in most base runs, the critical path runs from
+  operand forwarding into the first (partial-product) stage of Wally's 64×64 multiplier. `rqnt` adds an operand
+  mux in front of it. Moving the `rqnt` operand
   selection one stage earlier, or splitting the partial products over two stages, would address this.
-- **Loads per MAC.** X3's 1×1 conv loop is `ld, ld, qmac8, add`: two loads per 8 MACs. Post-increment loads would
-  remove the pointer updates. Register blocking (reusing one activation word for several output channels) would
+- **Loads per MAC.** X3's 1×1 conv loop is `ld, ld, qmac8, addw, addi, addi`: two loads and two pointer updates
+  per 8 MACs. Post-increment loads would remove the pointer updates. Register blocking (reusing one activation word for several output channels) would
   remove loads.
 - **Dual issue.** With CPI ≈ 1.25 on the layer slice, a second issue slot for the loads next to `qmac8` is the
   next step for cycles per MAC.
