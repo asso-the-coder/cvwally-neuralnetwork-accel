@@ -120,7 +120,7 @@ def main():
         h.write(c_array('int32_t', 'kShift', shift))
         h.write(c_array('int8_t', 'kExpected', expected.flatten()))
     print(f'op={args.op} depth={depth} channels={channels} pixels={args.pixels} macs={macs} '
-          f'act=[{lo},{hi}] verified against LiteRT -> {args.output.relative_to(ROOT)}')
+          f'act=[{lo},{hi}] verified against LiteRT -> {args.output.resolve().relative_to(ROOT)}')
 
 
 if __name__ == '__main__':
