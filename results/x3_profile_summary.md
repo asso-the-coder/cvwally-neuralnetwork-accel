@@ -1,6 +1,6 @@
 | config | git_commit | git_dirty |
 | --- | --- | --- |
-| X3 | d9472713d832efcfde5f4d3aa40c191fe6e3480d | False |
+| X3 | 02b1f4fe8cceb174810b26941a4f2542a6694f66 | False |
 
 | scope | metric | value |
 | --- | --- | --- |
@@ -23,8 +23,8 @@
 | inference / validation | profiled_minus_headline | 2176 |
 | inference / validation | op_sum_minus_headline | -994 |
 | inference / validation | profiler_overhead_fraction | 2.31595075984716e-06 |
-| inference / validation | spike_histogram_wall_seconds | 33.40279268499944 |
-| inference / validation | spike_profiled_wall_seconds | 9.86912941600167 |
+| inference / validation | spike_histogram_wall_seconds | 37.48555125700659 |
+| inference / validation | spike_profiled_wall_seconds | 11.604785865027225 |
 | inference / validation | instret_setup | 29542302 |
 | inference / validation | rqnt_layers | 49 |
 | inference / validation | rqnt_scalar_layers | 0 |

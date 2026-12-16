@@ -1,6 +1,6 @@
 | config | git_commit | git_dirty |
 | --- | --- | --- |
-| X1 | 0c0f12252b380447d7d359c46cd8d0e5d7153152 | False |
+| X1 | 02b1f4fe8cceb174810b26941a4f2542a6694f66 | False |
 
 | scope | metric | value |
 | --- | --- | --- |
@@ -23,8 +23,8 @@
 | inference / validation | profiled_minus_headline | 2176 |
 | inference / validation | op_sum_minus_headline | -994 |
 | inference / validation | profiler_overhead_fraction | 1.6319509513061707e-06 |
-| inference / validation | spike_histogram_wall_seconds | 42.684864094997465 |
-| inference / validation | spike_profiled_wall_seconds | 9.80739310500212 |
+| inference / validation | spike_histogram_wall_seconds | 45.67097598998225 |
+| inference / validation | spike_profiled_wall_seconds | 12.101159468002152 |
 | whole program | dyn_instr | 1376995007 |
 | whole program | dyn_loads | 274787166 |
 | whole program | dyn_stores | 11544194 |

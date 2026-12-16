@@ -130,7 +130,7 @@ detailed ones also the tool pins.
 
 ## Expected results
 
-Full-model inference, photograph input (`results/configs.csv`, commit `0c0f122`).
+Full-model inference, photograph input (`results/configs.csv`, commit `02b1f4f`).
 Total MACs = 385,187,552 (computed from the model graph). The two random inputs differ by less than
 0.001% in instruction count.
 
