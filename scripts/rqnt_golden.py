@@ -19,13 +19,14 @@ def pack(m, s, zp, lo, hi):
 def rqnt(acc, params):
     m = signed(params, 32)
     s, zp, lo, hi = (signed(params >> b, 8) for b in (32, 40, 48, 56))
-    x = signed(signed(acc, 32) << max(s, 0), 32)
+    assert -31 <= s <= 0  # positive (left) shifts are reserved
+    x = signed(acc, 32)
     p = x * m
     n = p + ((1 << 30) if p >= 0 else 1 - (1 << 30))
     h = (abs(n) // (1 << 31)) * (-1 if n < 0 else 1)
     if x == m == -(1 << 31):
         h = (1 << 31) - 1
-    r = max(-s, 0)
+    r = -s
     mask = (1 << r) - 1
     q = (h >> r) + ((h & mask) > (mask >> 1) + (h < 0))
     return min(max(signed(q + zp, 32), lo), hi)
@@ -34,9 +35,9 @@ def rqnt(acc, params):
 def direct(acc, params):
     m = signed(params, 32)
     s, zp, lo, hi = (signed(params >> b, 8) for b in (32, 40, 48, 56))
-    x = signed(acc * (2 ** max(s, 0)), 32)
+    x = signed(acc, 32)
     h = min((x * m + 2**30) // 2**31, 2**31 - 1)
-    divisor = 2 ** max(-s, 0)
+    divisor = 2 ** -s
     q = (2 * abs(h) + divisor) // (2 * divisor)
     if h < 0:
         q = -q
@@ -59,7 +60,7 @@ def model_shifts(model):
             if round(fraction * 2**31) == 2**31:
                 shift += 1
             shifts.append(shift)
-    if not shifts or min(shifts) < -31 or max(shifts) > 30:
+    if not shifts or min(shifts) < -31 or max(shifts) > 0:
         raise ValueError('Unexpected model shift range')
     return min(shifts), max(shifts)
 
@@ -73,7 +74,7 @@ def main():
     pairs = []
     def add(a, m, s=0, zp=0, lo=-128, hi=127):
         pairs.append((a & (2**64-1), pack(m, s, zp, lo, hi)))
-    for s in sorted({0, -1, -31, 1, 30, high}):
+    for s in sorted({0, -1, -2, -30, -31, high}):
         for a in (-2**31, 2**31-1, -3, -1, 0, 1, 3):
             for m in (0, 2**30, 2**31-1):
                 add(a, m, s)
@@ -94,7 +95,7 @@ def main():
             rng.randint(-128, 127), -128, 127)
     for _ in range(5000):
         word = rng.getrandbits(64)
-        word = (word & ~(255 << 32)) | ((rng.randint(-31, 30) & 255) << 32)
+        word = (word & ~(255 << 32)) | ((rng.randint(-31, 0) & 255) << 32)
         pairs.append((rng.getrandbits(64), word))
     rows = []
     for a, b in pairs:

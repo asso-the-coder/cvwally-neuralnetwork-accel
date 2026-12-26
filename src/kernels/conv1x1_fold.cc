@@ -19,7 +19,7 @@ bool RqntFieldsFit(int channels, const int32_t* mult, const int32_t* shift,
                    int zp, int lo, int hi) {
   if (zp < -128 || zp > 127 || lo < -128 || lo > 127 || hi < -128 || hi > 127) return false;
   for (int k = 0; k < channels; ++k)
-    if (mult[k] < 0 || shift[k] < -31 || shift[k] > 30) return false;
+    if (mult[k] < 0 || shift[k] < -31 || shift[k] > 0) return false;
   return true;
 }
 uint64_t* PrepareRqnt(TfLiteContext* ctx, int channels, const int32_t* mult,

@@ -213,14 +213,14 @@ int main() {
 #ifdef CVW_RQNT
   // Exercise the null-table path on each kernel, independently of qmac alignment.
   for (const auto& s : directed) ok = Run(s, 17, 0, 0, true) && ok;
-  int32_t m[] = {0, INT32_MAX}, sh[] = {-31, 30};
+  int32_t m[] = {0, INT32_MAX}, sh[] = {-31, 0};
   bool ranges = cvw::RqntFieldsFit(2, m, sh, -128, -128, 127);
   for (int field = 0; field < 5; ++field) {
     for (int edge = 0; edge < 2; ++edge) {
-      int32_t mm[] = {0, INT32_MAX}, ss[] = {-31, 30};
+      int32_t mm[] = {0, INT32_MAX}, ss[] = {-31, 0};
       int zp = 0, lo = -128, hi = 127;
       if (field == 0) mm[edge] = -1;
-      if (field == 1) ss[edge] = edge ? 31 : -32;
+      if (field == 1) ss[edge] = edge ? 1 : -32;
       if (field == 2) zp = edge ? 128 : -129;
       if (field == 3) lo = edge ? 128 : -129;
       if (field == 4) hi = edge ? 128 : -129;

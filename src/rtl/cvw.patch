@@ -305,7 +305,7 @@ index e5c1ec508..8b01a61f3 100644
      icpred #(P, 0) icpred(.clk, .reset, .StallD, .StallE, .StallM, .StallW, .FlushD, .FlushE, .FlushM,
        .PostSpillInstrRawF, .InstrD, .BranchD, .BranchE, .JumpD, .JumpE, .BranchM, .BranchW, .JumpM, .JumpW,
 diff --git a/src/mdu/mdu.sv b/src/mdu/mdu.sv
-index a7d920c0c..12ecbbbae 100644
+index a7d920c0c..40f91a657 100644
 --- a/src/mdu/mdu.sv
 +++ b/src/mdu/mdu.sv
 @@ -24,6 +24,7 @@ module mdu import cvw::*; #(parameter cvw_t P) (
@@ -316,7 +316,7 @@ index a7d920c0c..12ecbbbae 100644
    output logic [P.XLEN-1:0] MDUResultW,                     // multiply/divide result
    output logic              DivBusyE                        // busy signal to stall pipeline in Execute stage
  );
-@@ -34,8 +35,37 @@ module mdu import cvw::*; #(parameter cvw_t P) (
+@@ -34,8 +35,36 @@ module mdu import cvw::*; #(parameter cvw_t P) (
    logic [P.XLEN-1:0]        MDUResultM;                     // result after W truncation
    logic                     W64M;                           // W-type instruction
  
@@ -326,14 +326,13 @@ index a7d920c0c..12ecbbbae 100644
 +
 +  if (P.XQMAC_SUPPORTED & P.XLEN == 64) begin : rqnt
 +    // rqnt rd, rs1, rs2: rs1[31:0] = int32 accumulator; rs2 = {hi, lo, zp, s, M[31:0]} (see docs/isa_xqmac.md).
-+    // Execute: x = int32(acc << max(s,0)); the shared multiplier forms the exact signed product x * M
-+    // (funct3 = 001 selects its signed x signed mode). Memory: rounding, shift, offset and clamp (rqntpost).
++    // Execute: the shared multiplier forms the exact signed product int32(acc) * M (funct3 = 001 selects its
++    // signed x signed mode). Memory: rounding, right shift, offset and clamp (rqntpost). Left shifts (s > 0)
++    // are reserved: a shifter in front of the multiplier would lengthen the Execute path.
 +    logic [31:0] XE, ME;
-+    logic [7:0]  ShiftE;
 +    logic        SatE, SatM;
 +    logic [31:0] FieldsM;                                     // {hi, lo, zp, s}
-+    assign ShiftE = ForwardedSrcBE[39:32];
-+    assign XE     = ShiftE[7] ? ForwardedSrcAE[31:0] : (ForwardedSrcAE[31:0] << ShiftE);
++    assign XE     = ForwardedSrcAE[31:0];
 +    assign ME     = ForwardedSrcBE[31:0];
 +    assign SatE   = (XE == 32'h80000000) & (ME == 32'h80000000);
 +    assign MulSrcAE = RqntE ? {{32{XE[31]}}, XE} : ForwardedSrcAE;
@@ -355,7 +354,7 @@ index a7d920c0c..12ecbbbae 100644
  
    // Divider
    // Start a divide when a new division instruction is received and the divider isn't already busy or finishing
-@@ -67,7 +97,7 @@ module mdu import cvw::*; #(parameter cvw_t P) (
+@@ -67,7 +96,7 @@ module mdu import cvw::*; #(parameter cvw_t P) (
    // Handle sign extension for W-type instructions
    flopenrc #(1) W64MReg(clk, reset, FlushM, ~StallM, W64E, W64M);
    if (P.XLEN == 64) begin : resmux // RV64 has W-type instructions
@@ -366,7 +365,7 @@ index a7d920c0c..12ecbbbae 100644
    end
 diff --git a/src/mdu/rqntpost.sv b/src/mdu/rqntpost.sv
 new file mode 100644
-index 000000000..c6e903a70
+index 000000000..7eea65ba8
 --- /dev/null
 +++ b/src/mdu/rqntpost.sv
 @@ -0,0 +1,49 @@
@@ -374,18 +373,18 @@ index 000000000..c6e903a70
 +// rqntpost.sv
 +//
 +// Purpose: Xqmac rqnt Memory-stage post-processing. The Execute stage has already fed
-+//          int32(x << max(s,0)) and M through the shared multiplier; this module takes the
++//          int32(x) and M through the shared multiplier; this module takes the
 +//          signed 64-bit product and applies, bit-exactly as TFLM/gemmlowp:
-+//            SaturatingRoundingDoublingHighMul (h), RoundingDivideByPOT by max(-s,0) (q),
++//            SaturatingRoundingDoublingHighMul (h), RoundingDivideByPOT by -s (q),
 +//            + output zero point (int32 wrap), clamp to [lo, hi] (max then min), sign-extend.
 +//
 +// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 +///////////////////////////////////////////
 +
 +module rqntpost #(parameter XLEN = 64) (
-+  input  logic [63:0]     Prod,       // signed product int32(x << l) * int32(M), exact in 64 bits
++  input  logic [63:0]     Prod,       // signed product int32(x) * int32(M), exact in 64 bits
 +  input  logic            Sat,        // x == M == INT32_MIN: h saturates to INT32_MAX
-+  input  logic [7:0]      Shift,      // s, int8 (-31..30 defined; others reserved)
++  input  logic [7:0]      Shift,      // s, int8 (-31..0 defined; others reserved)
 +  input  logic [7:0]      Zp, Lo, Hi, // int8 fields
 +  output logic [XLEN-1:0] Result
 +);

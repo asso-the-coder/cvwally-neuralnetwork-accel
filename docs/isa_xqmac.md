@@ -56,23 +56,23 @@ Operands:
 | bits of rs2 | field | type |
 |---|---|---|
 | 31:0  | multiplier `M` (Q31, >= 0) | int32 |
-| 39:32 | shift `s` (-31 ... 30; > 0 = left) | int8 |
+| 39:32 | right shift `s` (-31 ... 0; negative = shift right by -s) | int8 |
 | 47:40 | output zero point `zp` | int8 |
 | 55:48 | clamp minimum `lo` | int8 |
 | 63:56 | clamp maximum `hi` | int8 |
 
 `rs1[31:0]` is the int32 accumulator (bias already added); `rs1[63:32]` is ignored.
 
-Shift values outside -31 ... 30 are reserved: the result is unspecified and software must not use them
-(the kernels check every layer's shift at setup and fall back to the scalar path otherwise). `M` and the
-other fields have no reserved values; the semantics below apply to any bit pattern.
+Shift values outside -31 ... 0 are reserved: the result is unspecified and software must not use them
+(the kernels check every layer's shift at setup and fall back to the scalar path otherwise). TFLM also allows left
+shifts, for multipliers above 1. None of the 21,009 output channels of this model needs one, and a left shift would
+put a 32-bit shifter in front of the multiplier in the same cycle. `M` and the other fields have no reserved values.
 
 Semantics: the TFLM/gemmlowp reference `MultiplyByQuantizedMultiplier` (double rounding), then offset and clamp:
 
 ```
 x  = int32(rs1[31:0])
-l  = max(s, 0);  r = max(-s, 0)
-x  = int32(x << l)                                   # 32-bit wrap
+r  = -s                                              # 0 ... 31
 p  = int64(x) * int64(M)
 if x == M == INT32_MIN:  h = INT32_MAX               # saturation case
 else:                    h = int32((p + (p >= 0 ? 2^30 : 1 - 2^30)) / 2^31)   # truncating division

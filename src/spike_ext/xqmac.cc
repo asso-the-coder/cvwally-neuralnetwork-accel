@@ -29,15 +29,14 @@ reg_t Rqnt(processor_t* p, insn_t insn, reg_t pc) {
   const int shift = static_cast<int8_t>(params >> 32);
   int32_t y = 0;
   // Reserved shifts have no specified result; avoid undefined host shifts.
-  if (shift >= -31 && shift <= 30) {
-    const int32_t x = static_cast<int32_t>(
-        static_cast<uint32_t>(state.XPR[insn.rs1()]) << (shift > 0 ? shift : 0));
+  if (shift >= -31 && shift <= 0) {
+    const int32_t x = static_cast<int32_t>(state.XPR[insn.rs1()]);
     const int32_t m = static_cast<int32_t>(params);
     const int64_t product = static_cast<int64_t>(x) * m;
     const int32_t h = x == INT32_MIN && m == INT32_MIN ? INT32_MAX :
         static_cast<int32_t>((product + (product >= 0 ? (INT64_C(1) << 30) :
                                        1 - (INT64_C(1) << 30))) / (INT64_C(1) << 31));
-    const int right = shift < 0 ? -shift : 0;
+    const int right = -shift;
     const uint32_t bits = (UINT32_C(1) << right) - 1;
     const uint32_t threshold = (bits >> 1) + (h < 0);
     const int32_t q = (h >> right) + ((static_cast<uint32_t>(h) & bits) > threshold);
