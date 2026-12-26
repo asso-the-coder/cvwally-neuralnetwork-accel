@@ -14,6 +14,11 @@ from get_model import ROOT
 OPS = ('CONV_2D', 'DEPTHWISE_CONV_2D', 'FULLY_CONNECTED')
 
 
+def shift(scale):
+    mantissa, exponent = math.frexp(scale)
+    return exponent + (math.floor(mantissa * 2**31 + 0.5) == 2**31)  # TFLM: a mantissa that rounds to 1 becomes 0.5
+
+
 def main():
     model = next((ROOT / 'build/model').glob('*.tflite'))
     interpreter = Interpreter(model_path=str(model))
@@ -23,7 +28,7 @@ def main():
         if op['op_name'] in OPS:
             data, weights = (scales[i] for i in op['inputs'][:2])
             out = scales[op['outputs'][0]]
-            shifts[op['op_name']] += [math.frexp(float(data[0]) * float(w) / float(out[0]))[1] for w in weights]
+            shifts[op['op_name']] += [shift(float(data[0]) * float(w) / float(out[0])) for w in weights]
     with (ROOT / 'results/shift_range.csv').open('w', newline='') as f:
         writer = csv.writer(f, lineterminator='\n')
         writer.writerow(['op', 'scales', 'min_shift', 'max_shift', 'left_shifts'])

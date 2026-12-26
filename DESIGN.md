@@ -105,8 +105,8 @@ Decisions:
 - **Where it is used.** 1×1 conv, FC and depthwise. After `qmac8`, depthwise is 37% of instructions (1×1 conv
   43%), and it requantizes after only 9 or 25 MACs per output, so it saves the most per MAC (14.2 → 11.0 instr/MAC).
 - **Reserved encodings.** Only right shifts (−31…0) are defined; left shifts are reserved. The first version
-  accepted them like TFLM does, which put a 32-bit shifter in front of the multiplier in the same cycle, on the
-  critical path of most synthesis runs. All 21,009 scales of this model need right shifts of 2 to 29
+  accepted them like TFLM does, which put a 32-bit shifter in front of the multiplier in the same cycle. The
+  critical path of most synthesis runs goes through that operand logic. All 21,009 scales of this model need right shifts of 2 to 29
   (`scripts/shift_range.py`). The kernels check every layer's shift at setup and fall back to the
   scalar path if one does not.
 

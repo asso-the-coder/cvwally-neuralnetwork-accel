@@ -239,8 +239,8 @@ switching activity) and is left out.
 - **Different targets and wire estimates.** Five netlists were timed again with wire delay set to zero
   (`scripts/synth_retime.sh`, `results/synth_retime.csv`). At equal targets the X2 and X3 cores then differ by 0 ns
   (175 MHz) and 0.2 ns (250 MHz). The best runs of the two cores come from different targets.
-- **The `rqnt` left shifter.** It sits on the critical path in 12 of 15 X2 runs and 10 of 15 X3 runs, and no scale
-  of the model needs it (`results/shift_range.csv`).
+- **The `rqnt` operand logic.** It is on the critical path in 12 of 15 X2 runs and 10 of 15 X3 runs. It contained a
+  left shifter in front of the multiplier, which no scale of the model needs (`results/shift_range.csv`).
 
 The shifter was removed and the cores synthesized again at five targets. Critical path in ns:
 
@@ -279,8 +279,8 @@ Without the left shifter (`results/no_shifter/ppa.csv`; the cycles are identical
 | X2 | + `qmac8`/`rqnt` | 4,724 | 7.06 | **6.29** | 1.090 | **5.77** |
 | X3 | + hardware loops | 3,608 | 9.17 | **8.24** | 1.132 | **7.28** |
 
-- **`qmac8` + `rqnt` are clearly worth their cost:** 6.2× faster for 7–13% more area (logic alone, or the full
-  netlist at its Fmax). Fmax drops by 12%, but cycles drop by 7×.
+- **`qmac8` + `rqnt` are clearly worth their cost:** 6.3× faster for 9% more area (without the shifter, full
+  netlist at its Fmax). Fmax drops by 11%, but cycles drop by 7×.
 - **Hardware loops pay off once the shifter is gone.** They cut cycles by another 23%. In the first version the X3
   core's lower Fmax cancelled almost all of it (6.28× vs 6.22× in time). Without the shifter the two cores reach
   about the same Fmax, and X3 is 1.31× faster than X2 in time (8.24× vs 6.29×).
