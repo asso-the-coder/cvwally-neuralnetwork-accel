@@ -1,0 +1,4 @@
+op,scales,min_shift,max_shift,left_shifts
+CONV_2D,12048,-24,-2,0
+DEPTHWISE_CONV_2D,8960,-29,-2,0
+FULLY_CONNECTED,1,-9,-9,0

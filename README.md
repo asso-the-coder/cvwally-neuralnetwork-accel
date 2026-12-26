@@ -15,9 +15,9 @@ CV-Wally RTL (cycles on a real layer), and synthesized with Design Compiler and 
   and to 0.940 G with hardware loops (**25.29×**), bit-exact with the LiteRT reference interpreter.
 - **CV-Wally RTL, real 1×1 conv layer.** **7.06× fewer cycles** with `qmac8` + `rqnt` and **9.17×** with hardware
   loops, against the best scalar RV64IMC code.
-- **Synthesis (SAED32).** Core area grows by **+7.3%** (`qmac8` + `rqnt`) and **+12.2%** (with hardware loops).
-  Execution time (cycles / Fmax) improves **6.22×** and **6.28×**, i.e. **5.51×** and **5.52× speedup per area**
-  (area of the netlist that reached that Fmax).
+- **Synthesis (SAED32).** Execution time (cycles / Fmax) improves **6.29×** (`qmac8` + `rqnt`) and **8.24×** (with
+  hardware loops), for **+9.0%** and **+13.2%** core area, i.e. **5.77×** and **7.28× speedup per area** (area of
+  the netlist that reached that Fmax). A first version with a left shifter in `rqnt` reached only 6.22× and 6.28×.
 
 | Document | Contents |
 |---|---|
@@ -169,19 +169,24 @@ Microbenchmarks (`results/microbench.csv`, 1,280 elements):
 
 Real 1×1 conv layer slice (4 output pixels, 301,056 MACs, real weights and requantization parameters, output
 bit-exact with LiteRT) on the CV-Wally RTL (`results/rtl_kernels.csv`). Each config runs on the smallest
-synthesized core that has its instructions (`results/ppa.csv`):
+synthesized core that has its instructions (`results/no_shifter/ppa.csv`):
 
 | Config | Core | Cycles | CPI | Cycle speedup | Fmax (MHz) | Time (µs) | Time speedup | Area vs base | Speedup / area |
 |---|---|--:|--:|--:|--:|--:|--:|--:|--:|
 | B1c | base | 3,206,926 | 1.41 | 1.00 | 107.9 | 29,721 | 1.00 | 1.000 | 1.00 |
-| X1 | + `qmac8`/`rqnt` | 602,320 | 1.35 | 5.32 | 95.1 | 6,334 | 4.69 | 1.128 | 4.16 |
-| X2 | + `qmac8`/`rqnt` | 454,485 | 1.42 | 7.06 | 95.1 | 4,779 | 6.22 | 1.128 | 5.51 |
-| X3 | + hardware loops | 349,651 | 1.25 | 9.17 | 73.9 | 4,731 | 6.28 | 1.138 | 5.52 |
+| X1 | + `qmac8`/`rqnt` | 602,320 | 1.35 | 5.32 | 96.2 | 6,261 | 4.75 | 1.090 | 4.36 |
+| X2 | + `qmac8`/`rqnt` | 454,485 | 1.42 | 7.06 | 96.2 | 4,724 | 6.29 | 1.090 | 5.77 |
+| X3 | + hardware loops | 349,651 | 1.25 | 9.17 | 96.9 | 3,608 | 8.24 | 1.132 | 7.28 |
 
+This is the current RTL. The first version of `rqnt` also accepted left shifts, with a shifter in front of the
+multiplier. No scale of this model needs one (`results/shift_range.csv`), so it was removed. The first version
+(`results/ppa.csv`) has the same cycles, but reached 95.1 MHz (X2) and 73.9 MHz (X3): 6.22× and 6.28× in time,
+5.51× and 5.52× per area.
 Area vs base is the area of the netlist that reached the Fmax, so time and area describe the same design. The
-logic cost alone, compared at a relaxed 60 MHz target, is +7.3% and +12.2% (below).
+logic cost alone, compared at a relaxed 60 MHz target, is +7.3% and +12.2% (below, first version).
 
-Synthesis (`results/synth_summary.csv`; Design Compiler 2025.06, SAED32 RVT, 15 target frequencies per core):
+Synthesis of the first version (`results/synth_summary.csv`; Design Compiler 2025.06, SAED32 RVT, 15 target
+frequencies per core; the current RTL was synthesized at five of them, `results/no_shifter/synth.csv`):
 
 | Core | Cell area (µm², at 60 MHz) | Added units (µm²) | Fmax (MHz, best run) |
 |---|--:|---|--:|
@@ -190,7 +195,7 @@ Synthesis (`results/synth_summary.csv`; Design Compiler 2025.06, SAED32 RVT, 15 
 | + hardware loops | 119,177 (+12.17%) | + `hwloop` 4,638 | 73.9 |
 
 No core met timing at any target, so Fmax is taken from each core's fastest run. The X cores' critical path is a
-baseline path, operand forwarding into the 64-bit multiplier, which `rqnt`'s operand selection lengthens
+baseline path, operand forwarding into the 64-bit multiplier, which `rqnt`'s left shifter lengthened
 (see [EXPERIMENTS.md](EXPERIMENTS.md#9-synthesis-area-and-fmax)).
 
 ![RTL kernel cycles](results/plots/rtl_kernel_cycles.png)

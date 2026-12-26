@@ -1,0 +1,6 @@
+core,target_mhz,critical_path_ns,critical_path_zero_wire_ns,hwloop_path_ns,hwloop_path_zero_wire_ns,largest_step_ns,repo_commit
+base,200,9.24,4.48,,,2.844,4982da3
+x2,175,17.0,5.18,,,4.882,4982da3
+x2,250,10.49,3.58,,,0.81,4982da3
+x3,175,13.52,5.18,8.35,3.27,1.307,4982da3
+x3,250,24.53,3.78,20.39,3.06,9.923,4982da3

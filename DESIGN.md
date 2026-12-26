@@ -104,8 +104,10 @@ Decisions:
   one instruction per output.
 - **Where it is used.** 1×1 conv, FC and depthwise. After `qmac8`, depthwise is 37% of instructions (1×1 conv
   43%), and it requantizes after only 9 or 25 MACs per output, so it saves the most per MAC (14.2 → 11.0 instr/MAC).
-- **Reserved encodings.** Shift values outside −31…30 are reserved, which keeps the hardware shifter bounded. All
-  layers of this model fall inside the range. The kernels check every layer's shift at setup and fall back to the
+- **Reserved encodings.** Only right shifts (−31…0) are defined; left shifts are reserved. The first version
+  accepted them like TFLM does, which put a 32-bit shifter in front of the multiplier in the same cycle, on the
+  critical path of most synthesis runs. All 21,009 scales of this model need right shifts of 2 to 29
+  (`scripts/shift_range.py`). The kernels check every layer's shift at setup and fall back to the
   scalar path if one does not.
 
 ### Ideas not used for the midterm
@@ -207,6 +209,9 @@ configuration, its base and a stock Wally configuration (defaults unchanged).
   varied by up to 2× from one target to the next. A single run is therefore a poor estimate. Fmax is the fastest
   clock each core reached over all its runs: 1 / (period − slack), with the slack counted twice for half-cycle
   paths (Wally writes its register file on the falling edge).
+- **Without the left shifter.** The RTL with the shifter removed was synthesized at five of the 15 targets (140, 175,
+  200, 250, 400 MHz), which include every core's best target in the first sweep. Its results are kept apart in
+  `results/no_shifter/`, and the two versions are compared at equal targets.
 - **Execution time** = RTL cycles / Fmax, and speedup per area = time speedup / (core area / base area), both
   taken from the same netlist (`scripts/ppa.py`). `ppa.py` also checks that the simulated and the synthesized RTL
   are the same CV-Wally commit and patch.

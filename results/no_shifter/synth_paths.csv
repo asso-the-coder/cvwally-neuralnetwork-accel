@@ -1,0 +1,16 @@
+core,target_mhz,critical_path_ns,cells_on_path,hwloop_on_path,rqnt_operand_logic_on_path,pre_multiplier_ns,largest_step_ns,largest_step_cell,largest_step_load_ff,steps_over_250ps,time_in_steps_over_250ps_ns,repo_commit
+base,140,10.831,115,False,False,0.0,0.657,NBUFFX4_RVT,19.500574,3,1.28,5e9d8c1
+base,175,11.425,149,False,False,0.0,2.159,MUX41X1_RVT,1.90328,6,5.062,5e9d8c1
+base,200,9.241,139,False,False,0.0,2.922,MUX41X1_RVT,,1,2.922,5e9d8c1
+base,250,13.33,38,False,False,0.0,4.125,INVX8_RVT,33.197083,10,10.584,5e9d8c1
+base,400,9.576,38,False,False,0.0,2.619,INVX4_RVT,32.9645,8,6.578,5e9d8c1
+x2,140,12.152,112,False,False,0.0,2.01,XNOR2X1_RVT,1.278899,3,3.018,5e9d8c1
+x2,175,11.732,26,False,False,0.0,3.538,INVX4_RVT,32.9645,8,9.51,5e9d8c1
+x2,200,10.376,73,False,False,0.0,3.371,NBUFFX16_RVT,33.028294,5,4.668,5e9d8c1
+x2,250,10.723,39,False,False,0.0,2.456,INVX4_RVT,33.197083,11,8.19,5e9d8c1
+x2,400,20.104,39,False,False,0.0,6.576,INVX8_RVT,1.866445,10,17.588,5e9d8c1
+x3,140,12.553,113,False,False,0.0,2.01,XNOR2X1_RVT,1.278899,4,3.532,5e9d8c1
+x3,175,11.66,147,False,False,0.0,2.01,MUX41X1_RVT,0.456523,5,5.272,5e9d8c1
+x3,200,10.3,83,False,False,0.0,2.93,NBUFFX16_RVT,34.687618,4,3.865,5e9d8c1
+x3,250,21.93,39,False,False,0.0,7.041,INVX16_RVT,2.605979,10,19.429,5e9d8c1
+x3,400,12.073,42,False,False,0.0,3.442,INVX4_RVT,33.197083,14,9.999,5e9d8c1

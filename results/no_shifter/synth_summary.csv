@@ -1,0 +1,4 @@
+core,area_ref_mhz,area_ref_met,cell_area_um2,area_tight_mhz,cell_area_tight_um2,qmac8_area_um2,rqntpost_area_um2,hwloop_area_um2,max_met_mhz,fmax_est_mhz,fmax_from_target_mhz,cell_area_at_fmax_um2,critical_path_ns,critical_path_start,critical_path_end,dynamic_power_mw_at_ref,leakage_power_uw_at_ref,area_vs_base_pct,fmax_vs_base_pct
+base,140,False,116015.466142,140,116015.466142,0.0,0.0,0.0,,107.9,200,117050.34059,9.240758,ifu/Spill.spill/CurrState_reg[0],priv.priv/csr/counters/HPMCOUNTER_REGW_reg[6][63],4.590938,12800.0,0.0,0.0
+x2,140,False,125049.014617,140,125049.014617,3662.215,4120.4367,0.0,,96.2,200,127560.211501,10.376496,ieu/c/RdMReg/q_reg[2],mdu.mdu/mul/PP1Reg/q_reg[125],4.621478,13600.0,7.79,-10.84
+x3,140,False,130638.149539,140,130638.149539,3684.5797,4114.0831,4663.0342,,96.9,200,132518.052693,10.299594,ieu/c/RdMReg/q_reg[4],mdu.mdu/mul/PP1Reg/q_reg[125],4.872092,14200.0,12.6,-10.19
