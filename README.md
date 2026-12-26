@@ -21,7 +21,7 @@ CV-Wally RTL (cycles on a real layer), and synthesized with Design Compiler and 
 
 | Document | Contents |
 |---|---|
-| [Slides (midterm)](#slides) | 5–6 minute midterm presentation |
+| [Slides](#slides) | Final and midterm presentations |
 | [DESIGN.md](DESIGN.md) | Design decisions, alternatives considered, and why |
 | [EXPERIMENTS.md](EXPERIMENTS.md) | Methodology, bottleneck analysis, results |
 | [docs/isa_xqmac.md](docs/isa_xqmac.md) | `qmac8` / `rqnt` encodings and exact semantics |
@@ -202,5 +202,9 @@ baseline path, operand forwarding into the 64-bit multiplier, which `rqnt`'s lef
 ![Synthesis area and Fmax](results/plots/synth_area_fmax.png)
 
 ## Slides
+
+Final presentation (PDF, 2026-12-24): [docs/slides/final_presentation.pdf](docs/slides/final_presentation.pdf).
+It shows the first synthesis results, from before the `rqnt` left shifter was removed; the current numbers are in the
+tables above.
 
 Midterm slides (Google Slides): <https://docs.google.com/presentation/d/1a2orA436e6KbGcMx3z-kwz_k1dRrnbY0U_nI7RNMzNo/edit?usp=sharing>
